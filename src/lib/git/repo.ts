@@ -5,6 +5,15 @@ import type { GitHttpRequest, GitHttpResponse, HttpClient } from 'isomorphic-git
 import type { VaultFS } from '@/lib/fs/types'
 import { createGitFs } from './fs'
 import { gitHttpFetch, isTauriRuntime } from '@/lib/http'
+import {
+  isLfsCandidate,
+  loadLfsState,
+  saveLfsState,
+  sha256Hex,
+  smudgeWorkdirPointers,
+  stageLfsPointer,
+  uploadPendingLfsObjects,
+} from './lfs'
 import { logSync } from '@/lib/log'
 import {
   classifyGitError,
@@ -237,11 +246,13 @@ export async function changeSummary(vault: VaultFS): Promise<GitChangeSummary> {
   const fs = fsOf(vault)
   if (!(await isRepo(vault))) return { added: 0, modified: 0, deleted: 0, files: [] }
   const rows = await git.statusMatrix({ fs, dir: '' })
+  const state = await loadLfsState(vault)
   const files: string[] = []
   let added = 0
   let modified = 0
   let deleted = 0
   for (const [filepath, head, workdir, stage] of rows) {
+    if (filepath.startsWith('.git/')) continue
     if (head === 0 && workdir === 2) {
       added += 1
       files.push(filepath)
@@ -251,6 +262,19 @@ export async function changeSummary(vault: VaultFS): Promise<GitChangeSummary> {
       deleted += 1
       files.push(filepath)
       continue
+    }
+    // LFS 文件：工作区是真实内容、索引是指针，statusMatrix 永远报 dirty。
+    // 用内容 sha256 判断真实改动；超过阈值但还没转过指针的也提示要提交。
+    if (workdir !== 0) {
+      const stat = await vault.stat(filepath).catch(() => null)
+      if (stat && isLfsCandidate(stat.size)) {
+        const bytes = await vault.readBytes(filepath).catch(() => null)
+        const oid = bytes ? await sha256Hex(bytes) : null
+        if (oid && oid === state.files[filepath]) continue
+        modified += 1
+        files.push(filepath)
+        continue
+      }
     }
     // 工作区和暂存区/HEAD 有一个不一样就算改动
     if (workdir === 0 || head !== workdir || stage !== workdir) {
@@ -277,20 +301,47 @@ export async function commitAll(
   const fs = fsOf(vault)
   if (!(await isRepo(vault))) throw new GitError('这个文献库还没有初始化 Git', '先在同步设置里点「连接仓库」')
   const rows = await git.statusMatrix({ fs, dir: '' })
+  const state = await loadLfsState(vault)
+  let stateDirty = false
   let changes = 0
   for (const [filepath, head, workdir, stage] of rows) {
+    if (filepath.startsWith('.git/')) continue
     if (workdir === 0) {
       if (head !== 0) {
         await git.remove({ fs, dir: '', filepath })
         changes += 1
       }
+      if (state.files[filepath]) {
+        delete state.files[filepath]
+        stateDirty = true
+      }
       continue
     }
+    // LFS 分流：超过阈值的文件提交指针，真实内容走 LFS 服务器。
+    // 内容没变（sha256 一致）时不算改动 —— statusMatrix 会因为
+    // 「工作区是真实内容、索引是指针」而永远报 dirty，必须在这里压掉。
+    const stat = await vault.stat(filepath).catch(() => null)
+    if (stat && isLfsCandidate(stat.size)) {
+      const bytes = await vault.readBytes(filepath)
+      const oid = await sha256Hex(bytes)
+      if (state.files[filepath] === oid) continue
+      await stageLfsPointer(vault, filepath, oid, bytes.byteLength)
+      state.files[filepath] = oid
+      delete state.uploaded[oid]
+      stateDirty = true
+      changes += 1
+      continue
+    }
+    // 曾经走 LFS 现在变小了：清掉状态，按普通文件提交
+    if (state.files[filepath]) {
+      delete state.files[filepath]
+      stateDirty = true
+    }
     if (head === 1 && workdir === 1 && stage === 1) continue
-    if (filepath.startsWith('.git/')) continue
     await git.add({ fs, dir: '', filepath })
     changes += 1
   }
+  if (stateDirty) await saveLfsState(vault, state)
   if (changes === 0) return null
   const oid = await git.commit({
     fs,
@@ -362,6 +413,9 @@ export async function revertToCommit(
       await git.add({ fs, dir: '', filepath: op.filepath })
     }
   }
+
+  // 回退落盘的内容如果是 LFS 指针，换回真实内容（本地对象库优先，没有就保持指针）
+  await smudgeWorkdirPointers(vault, null, (message) => logSync('lfs.smudge', { message })).catch(() => undefined)
 
   const result = await commitAll(vault, message, author)
   if (!result) {
@@ -513,11 +567,29 @@ export async function adoptRemoteHistory(
   // 索引里还是旧本地提交的树。按工作区当前内容整体重建，避免提交出「半新半旧」的快照。
   const rows = await git.statusMatrix({ fs, dir: '' })
   const dirty = rows.some(([, head0, workdir, stage]) => head0 !== 1 || workdir !== 1 || stage !== 1)
+  const lfsState = await loadLfsState(vault)
+  let lfsDirty = false
   for (const [filepath, , workdir] of rows) {
     if (filepath.startsWith('.git/')) continue
-    if (workdir === 0) await git.remove({ fs, dir: '', filepath })
-    else await git.add({ fs, dir: '', filepath })
+    if (workdir === 0) {
+      await git.remove({ fs, dir: '', filepath })
+      continue
+    }
+    // LFS 分流：重建索引时大文件也按指针进库，不然真实内容会灌进提交
+    const stat = await vault.stat(filepath).catch(() => null)
+    if (stat && isLfsCandidate(stat.size)) {
+      const bytes = await vault.readBytes(filepath)
+      const oid = await sha256Hex(bytes)
+      await stageLfsPointer(vault, filepath, oid, bytes.byteLength)
+      if (lfsState.files[filepath] !== oid) {
+        lfsState.files[filepath] = oid
+        lfsDirty = true
+      }
+      continue
+    }
+    await git.add({ fs, dir: '', filepath })
   }
+  if (lfsDirty) await saveLfsState(vault, lfsState)
 
   // 本地还没有任何提交、工作区也和远端一致：直接把分支指过去就行，不造空提交
   if (!head && !dirty) {
@@ -578,6 +650,10 @@ export async function integrateRemote(
       })
       // ⚠️ merge 只写 ref 和索引，不动工作区；不 checkout 的话下一次提交会把远端改动「改回去」
       await git.checkout({ fs, dir: '', ref: branch })
+      // checkout 落盘的是 LFS 指针，拉回真实内容
+      await smudgeWorkdirPointers(vault, remote, (message) => logSync('lfs.smudge', { message })).catch((err) =>
+        logSync('lfs.smudge.fail', { error: String(err) }),
+      )
       return { outcome: result.fastForward ? 'fast-forward' : 'merged' }
     } catch (err) {
       const info = classifyGitError(err, contextOf(remote, 'pull'))
@@ -595,6 +671,9 @@ export async function integrateRemote(
   }
 
   const adopt = await adoptRemoteHistory(vault, tip, author)
+  await smudgeWorkdirPointers(vault, remote, (message) => logSync('lfs.smudge', { message })).catch((err) =>
+    logSync('lfs.smudge.fail', { error: String(err) }),
+  )
   logSync('integrate.adopted', { tip, materialized: adopt.materialized.length, oid: adopt.oid })
   return { outcome: 'adopted', adopt }
 }
@@ -610,6 +689,16 @@ async function pushOnce(vault: VaultFS, remote: GitRemoteConfig): Promise<void> 
   const fs = fsOf(vault)
   const branch = remote.branch || 'main'
   await assertLocalBranch(fs, branch)
+  // LFS：先把大文件内容传到 LFS 服务器，git push 里只剩几百字节的指针。
+  // 上传失败必须阻断 —— 否则远端只有指针没有内容，仓库是坏的。
+  try {
+    await uploadPendingLfsObjects(vault, remote)
+  } catch (err) {
+    throw new GitError(
+      `LFS 大文件上传失败：${err instanceof Error ? err.message : String(err)}`,
+      '检查 LFS 服务器配额与网络；或把过大的文件移出文献库后再同步',
+    )
+  }
   logSync('push.start', { url: remote.url, branch })
   try {
     await git.push({
