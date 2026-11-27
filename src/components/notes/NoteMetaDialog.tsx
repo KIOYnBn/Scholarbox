@@ -57,7 +57,7 @@ export function NoteMetaDialog({ file, onClose }: NoteMetaDialogProps) {
     <Modal open onClose={onClose} title="编辑笔记元信息" description={`notes/${note.file}`}>
       <div className="space-y-3">
         <Field label="领域">
-          <TextInput value={field} onChange={(event) => setField(event.target.value)} placeholder="例如 信息检索" />
+          <TextInput value={field} onChange={(event) => setField(event.target.value)} placeholder="例如 信息检索；可用 / 建子级：机器学习/Transformer" />
         </Field>
         <Field label="标签" hint="逗号分隔">
           <TextInput value={tags} onChange={(event) => setTags(event.target.value)} placeholder="方法, 待整理" />

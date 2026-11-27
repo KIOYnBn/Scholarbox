@@ -12,12 +12,12 @@ import {
 import { useLibraryStore, selectFilteredPapers } from '@/stores/library'
 import { useUiStore } from '@/stores/ui'
 import { useSettingsStore } from '@/stores/settings'
-import { buildShelves, PAPER_DIMENSIONS, type ShelfDimension } from '@/lib/shelf'
+import { buildShelfTree, PAPER_DIMENSIONS, shelfTreeKeys, type ShelfDimension, type ShelfNode } from '@/lib/shelf'
 import { itemFromNote, itemFromPaper, type ItemStatus, type LibraryItem } from '@/lib/library/item'
 import { recentlyViewed } from '@/lib/library/filter'
 import { useStandaloneNotesStore } from '@/stores/standalone'
 import { formatRelative } from '@/lib/format'
-import { ShelfRow } from './ShelfRow'
+import { ShelfBranch } from './ShelfRow'
 import { PaperPreview } from './PaperPreview'
 import { ShelfContextMenu } from './ShelfContextMenu'
 import { MetaDialog, StandaloneNoteDialog } from './PaperDialogs'
@@ -66,13 +66,15 @@ export function LibraryHome() {
   const filtered = useMemo(() => selectFilteredPapers({ papers, filter }), [papers, filter])
   const items = useMemo(() => filtered.map((paper) => itemFromPaper(paper, 'paper')), [filtered])
   // 书架每层内部按当前排序键排，置顶只在所属层里靠前
-  const builtShelves = useMemo(() => buildShelves(items, dimension, sortBy), [items, dimension, sortBy])
+  // 领域支持 `/` 多级路径，树渲染；其他维度一层扁平
+  const shelfTree = useMemo(() => buildShelfTree(items, dimension, sortBy), [items, dimension, sortBy])
   // 用户置顶的层排在最前面（稳定排序：未置顶的保持原来的分架顺序）
   const shelves = useMemo(() => {
-    if (pinnedShelves.length === 0) return builtShelves
-    const rank = (key: string) => (pinnedShelves.includes(key) ? 0 : 1)
-    return [...builtShelves].sort((a, b) => rank(a.key) - rank(b.key))
-  }, [builtShelves, pinnedShelves])
+    if (pinnedShelves.length === 0) return shelfTree
+    const rank = (node: ShelfNode) => (pinnedShelves.includes(node.key) ? 0 : 1)
+    return [...shelfTree].sort((a, b) => rank(a) - rank(b))
+  }, [shelfTree, pinnedShelves])
+  const allShelfKeys = useMemo(() => shelfTreeKeys(shelfTree), [shelfTree])
 
   const hasFilter =
     filter.query.trim().length > 0 ||
@@ -155,7 +157,7 @@ export function LibraryHome() {
     )
   }
 
-  const allCollapsed = shelves.length > 0 && shelves.every((shelf) => collapsed.includes(shelf.key))
+  const allCollapsed = allShelfKeys.length > 0 && allShelfKeys.every((key) => collapsed.includes(key))
 
   return (
     <div className="flex h-full flex-col bg-canvas">
@@ -200,12 +202,12 @@ export function LibraryHome() {
             dimensions={PAPER_DIMENSIONS}
             dimension={dimension}
             onDimension={(value: ShelfDimension) => setDimension(value)}
-            summary={`${shelves.length} 层 · ${filtered.length} 篇`}
+            summary={`${shelfTree.length} 层 · ${filtered.length} 篇`}
             hasFilter={hasFilter}
             onResetFilter={resetFilter}
-            collapsible={shelves.length > 0}
+            collapsible={shelfTree.length > 0}
             allCollapsed={allCollapsed}
-            onToggleAll={() => setCollapsed(allCollapsed ? [] : shelves.map((shelf) => shelf.key))}
+            onToggleAll={() => setCollapsed(allCollapsed ? [] : allShelfKeys)}
             zoom={shelfZoom}
             onZoomIn={() => setShelfZoom(shelfZoom + 0.1)}
             onZoomOut={() => setShelfZoom(shelfZoom - 0.1)}
@@ -283,15 +285,15 @@ export function LibraryHome() {
               ) : null
             }
           >
-            {shelves.map((shelf) => (
-              <ShelfRow
-                key={shelf.key}
-                group={shelf}
-                collapsed={collapsed.includes(shelf.key)}
+            {shelves.map((node) => (
+              <ShelfBranch
+                key={node.key}
+                node={node}
+                collapsedKeys={collapsed}
                 onToggle={toggleShelf}
                 selectedKey={`paper:${selectedDir ?? ''}`}
                 zoom={shelfZoom}
-                pinned={pinnedShelves.includes(shelf.key)}
+                pinnedKeys={pinnedShelves}
                 onTogglePinShelf={toggleShelfPin}
                 onOpen={openReader}
                 onHover={(item, rect) => setHover(item && rect ? { item, rect } : null)}

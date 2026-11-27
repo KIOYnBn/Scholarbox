@@ -27,6 +27,21 @@ export interface ShelfGroup {
   items: LibraryItem[]
 }
 
+/** 书架树节点：领域支持 `/` 多级路径（如 机器学习/Transformer）时用树渲染 */
+export interface ShelfNode {
+  /** 完整路径（`a/b/c`）；非 field 维度等于分架 key */
+  key: string
+  /** 显示名 = 路径最后一段 */
+  label: string
+  tone: ShelfTone
+  /** 领域恰好等于这个路径的条目（不含子级的） */
+  items: LibraryItem[]
+  /** 子级书架 */
+  children: ShelfNode[]
+  /** 直接条目 + 所有后代条目数 */
+  total: number
+}
+
 /** 书脊高度统一，宽度随重要性微调 —— 越重要越「厚」 */
 export const SPINE_HEIGHT = 168
 export const SPINE_MIN_WIDTH = 84
@@ -111,9 +126,15 @@ export function spineDate(item: LibraryItem): string {
   return `${month}/${day}`
 }
 
+/**
+ * 领域名归一化。支持 `/` 多级路径：`机器学习//Transformer/` 会归一成
+ * `机器学习/Transformer`（空段丢弃、段内空格保留、整体去首尾斜杠）。
+ */
 function fieldOf(item: LibraryItem): string {
-  const field = item.field?.trim()
-  return field || UNCATEGORIZED
+  const raw = item.field?.trim()
+  if (!raw) return UNCATEGORIZED
+  const segments = raw.split('/').map((part) => part.trim()).filter(Boolean)
+  return segments.length > 0 ? segments.join('/') : UNCATEGORIZED
 }
 
 function statusRankKey(item: LibraryItem): number {
@@ -210,3 +231,70 @@ function clampStars(value: number): number {
 }
 
 export { NOTE_STATUS_LABELS }
+
+/**
+ * 书架树：field 维度支持多级路径（领域值里的 `/` 是层级分隔符），
+ * 其他维度保持一层扁平结构（children 恒为空）。
+ *
+ * 顶层与每层子级都按「条目总量倒序 → 名称」排，层级深了也能一眼找到大的分支。
+ * items 应当已经过筛选。
+ */
+export function buildShelfTree(items: LibraryItem[], dimension: ShelfDimension, sort: ItemSort = 'recent'): ShelfNode[] {
+  const flat = buildShelves(items, dimension, sort)
+  if (dimension !== 'field') {
+    return flat.map((group) => ({
+      key: group.key,
+      label: group.label,
+      tone: group.tone,
+      items: group.items,
+      children: [],
+      total: group.items.length,
+    }))
+  }
+
+  interface Draft {
+    label: string
+    items: LibraryItem[]
+    children: Map<string, Draft>
+  }
+  const roots = new Map<string, Draft>()
+
+  const ensureDraft = (map: Map<string, Draft>, label: string): Draft => {
+    const existing = map.get(label)
+    if (existing) return existing
+    const draft: Draft = { label, items: [], children: new Map() }
+    map.set(label, draft)
+    return draft
+  }
+
+  for (const item of items) {
+    const path = fieldOf(item)
+    const segments = path.split('/')
+    let map = roots
+    let draft: Draft | undefined
+    for (const segment of segments) {
+      draft = ensureDraft(map, segment)
+      map = draft.children
+    }
+    draft!.items.push(item)
+  }
+
+  const finalize = (draft: Draft, prefix: string): ShelfNode => {
+    const key = prefix ? `${prefix}/${draft.label}` : draft.label
+    const children = [...draft.children.values()]
+      .map((child) => finalize(child, key))
+      .sort((a, b) => b.total - a.total || a.label.localeCompare(b.label, 'zh-Hans-CN'))
+    const direct = [...draft.items].sort((a, b) => compareItems(a, b, sort))
+    const total = direct.length + children.reduce((sum, child) => sum + child.total, 0)
+    return { key, label: draft.label, tone: shelfTone(key), items: direct, children, total }
+  }
+
+  return [...roots.values()]
+    .map((draft) => finalize(draft, ''))
+    .sort((a, b) => b.total - a.total || a.label.localeCompare(b.label, 'zh-Hans-CN'))
+}
+
+/** 展开树里的全部 key（「全部收起」用） */
+export function shelfTreeKeys(nodes: ShelfNode[]): string[] {
+  return nodes.flatMap((node) => [node.key, ...shelfTreeKeys(node.children)])
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { NO_FIELD, groupByField, sortItems } from '@/lib/library/filter'
-import { UNCATEGORIZED, buildShelves } from '@/lib/shelf'
+import { UNCATEGORIZED, buildShelfTree, buildShelves, shelfTreeKeys } from '@/lib/shelf'
 import { itemFromPaper } from '@/lib/library/item'
 import { normalizeMeta, type PaperMeta, type PaperRecord } from '@/lib/vault/schema'
 
@@ -120,5 +120,62 @@ describe('书架 · 置顶只在所属层最前', () => {
     expect(shelves).toHaveLength(1)
     expect(shelves[0]!.key).toBe(UNCATEGORIZED)
     expect(shelves[0]!.items[0]!.title).toBe('未分类-置顶')
+  })
+})
+
+describe('书架树：领域 `/` 多级路径', () => {
+  const treeItems = [
+    item({ field: '机器学习/Transformer', title: 'A' }),
+    item({ field: '机器学习/Transformer/长上下文', title: 'B' }),
+    item({ field: '机器学习', title: 'C' }),
+    item({ field: '信息检索', title: 'D' }),
+    item({ title: 'E' }),
+  ]
+
+  it('按路径段建树：父级直属、子级分层、总数含后代', () => {
+    const tree = buildShelfTree(treeItems, 'field', 'recent')
+    const ml = tree.find((node) => node.label === '机器学习')!
+    expect(ml.key).toBe('机器学习')
+    // 直属只有 C；A/B 在子级
+    expect(ml.items.map((entry) => entry.title)).toEqual(['C'])
+    expect(ml.children.map((child) => child.label)).toEqual(['Transformer'])
+    expect(ml.total).toBe(3)
+    const transformer = ml.children[0]!
+    expect(transformer.items.map((entry) => entry.title)).toEqual(['A'])
+    expect(transformer.children[0]!.label).toBe('长上下文')
+    expect(transformer.children[0]!.items[0]!.title).toBe('B')
+    // 未分类 / 无斜杠领域仍是顶层
+    expect(tree.map((node) => node.label)).toContain('信息检索')
+    expect(tree.map((node) => node.label)).toContain(UNCATEGORIZED)
+  })
+
+  it('路径里的空段与首尾斜杠被归一化', () => {
+    const tree = buildShelfTree(
+      [item({ field: ' 机器学习//Transformer/ ', title: 'A' })],
+      'field',
+      'recent',
+    )
+    expect(tree).toHaveLength(1)
+    expect(tree[0]!.children[0]!.key).toBe('机器学习/Transformer')
+  })
+
+  it('非 field 维度保持一层扁平（children 恒为空）', () => {
+    const tree = buildShelfTree(treeItems, 'tag', 'recent')
+    expect(tree.every((node) => node.children.length === 0)).toBe(true)
+    expect(tree.every((node) => node.total === node.items.length)).toBe(true)
+  })
+
+  it('shelfTreeKeys 展开全部层级（全部收起用）', () => {
+    const keys = shelfTreeKeys(buildShelfTree(treeItems, 'field', 'recent'))
+    expect(keys).toContain('机器学习')
+    expect(keys).toContain('机器学习/Transformer')
+    expect(keys).toContain('机器学习/Transformer/长上下文')
+  })
+
+  it('领域筛选命中子孙层级', () => {
+    const matched = treeItems.filter(
+      (entry) => entry.field === '机器学习' || entry.field.startsWith('机器学习/'),
+    )
+    expect(matched.map((entry) => entry.title)).toEqual(['A', 'B', 'C'])
   })
 })

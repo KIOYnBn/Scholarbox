@@ -59,7 +59,11 @@ export function matchesFilter(item: LibraryItem, filter: ItemFilter, now = Date.
   const needle = filter.query.trim().toLowerCase()
   if (needle && !matchesQuery(item, needle)) return false
 
-  if (filter.field !== null && item.field !== filter.field) return false
+  // 领域支持 `/` 多级路径：选「机器学习」时子级（机器学习/Transformer）也算命中
+  if (filter.field !== null) {
+    const field = item.field?.trim() ?? ''
+    if (field !== filter.field && !field.startsWith(`${filter.field}/`)) return false
+  }
 
   if (filter.tags.length > 0 && !filter.tags.every((tag) => item.tags.includes(tag))) return false
 

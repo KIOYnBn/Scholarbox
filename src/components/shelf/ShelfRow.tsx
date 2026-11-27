@@ -1,6 +1,6 @@
 import { ChevronDown, Pin, PinOff } from 'lucide-react'
 import type { LibraryItem } from '@/lib/library/item'
-import type { ShelfGroup } from '@/lib/shelf'
+import type { ShelfGroup, ShelfNode } from '@/lib/shelf'
 import { SpineCard } from './SpineCard'
 import { toneStyle } from './shelf-tones'
 import { cn } from '@/lib/utils'
@@ -21,6 +21,10 @@ interface ShelfRowProps {
   onContextMenu: (item: LibraryItem, at: { x: number; y: number }) => void
   onTogglePin?: (item: LibraryItem) => void
   unit?: string
+  /** 标题条上的数量覆盖（层级书架显示「含子级」的总数） */
+  countOverride?: number
+  /** 没有自己的条目（纯文件夹层）时藏掉书脊区 */
+  showBooks?: boolean
 }
 
 /** 一层书架：标题条（可折叠）+ 横向排列的书脊 + 一块「隔板」 */
@@ -37,6 +41,8 @@ export function ShelfRow({
   onContextMenu,
   onTogglePin,
   unit = '篇',
+  countOverride,
+  showBooks = true,
 }: ShelfRowProps) {
   const style = toneStyle(group.tone)
 
@@ -54,7 +60,7 @@ export function ShelfRow({
           />
           <span className={cn('size-2 shrink-0 rounded-full', style.dot)} aria-hidden="true" />
           <span className="text-[12px] font-medium text-ink">{group.label}</span>
-          <span className="text-[10.5px] tabular-nums text-ink-3">{group.items.length} {unit}</span>
+          <span className="text-[10.5px] tabular-nums text-ink-3">{countOverride ?? group.items.length} {unit}</span>
           <span className="ml-auto text-[10px] text-ink-3 opacity-0 transition-opacity group-hover:opacity-100">
             {collapsed ? '展开' : '收起'}
           </span>
@@ -81,7 +87,7 @@ export function ShelfRow({
         ) : null}
       </div>
 
-      {collapsed ? null : (
+      {collapsed || !showBooks ? null : (
         <div className="mt-1">
           <div className="sb-scroll flex items-end gap-2 overflow-x-auto px-1 pb-1.5 pt-1">
             {group.items.map((item) => (
@@ -107,5 +113,95 @@ export function ShelfRow({
         </div>
       )}
     </section>
+  )
+}
+
+interface ShelfBranchProps {
+  node: ShelfNode
+  /** 收起状态的 key 集合（全部层级共用一份） */
+  collapsedKeys: string[]
+  onToggle: (key: string) => void
+  selectedKey: string | null
+  zoom?: number
+  pinnedKeys: string[]
+  onTogglePinShelf?: (key: string) => void
+  onOpen: (item: LibraryItem) => void
+  onHover: (item: LibraryItem | null, rect: DOMRect | null) => void
+  onContextMenu: (item: LibraryItem, at: { x: number; y: number }) => void
+  onTogglePin?: (item: LibraryItem) => void
+  unit?: string
+  /** 层级深度（0 = 顶层） */
+  depth?: number
+}
+
+/**
+ * 书架树的递归渲染：node 自己的书脊 + 展开时下面缩进列出子级书架。
+ * 层级领域（field 里的 `/`）从这里长出来。
+ */
+export function ShelfBranch({
+  node,
+  collapsedKeys,
+  onToggle,
+  selectedKey,
+  zoom = 1,
+  pinnedKeys,
+  onTogglePinShelf,
+  onOpen,
+  onHover,
+  onContextMenu,
+  onTogglePin,
+  unit = '篇',
+  depth = 0,
+}: ShelfBranchProps) {
+  const collapsed = collapsedKeys.includes(node.key)
+  const hasChildren = node.children.length > 0
+
+  return (
+    <div style={depth > 0 ? { marginLeft: 10 } : undefined}>
+      <ShelfRow
+        group={{ key: node.key, label: node.label, tone: node.tone, items: node.items }}
+        collapsed={collapsed}
+        onToggle={onToggle}
+        selectedKey={selectedKey}
+        zoom={zoom}
+        pinned={pinnedKeys.includes(node.key)}
+        onTogglePinShelf={onTogglePinShelf}
+        onOpen={onOpen}
+        onHover={onHover}
+        onContextMenu={onContextMenu}
+        onTogglePin={onTogglePin}
+        unit={unit}
+        countOverride={node.total}
+        showBooks={node.items.length > 0}
+      />
+      {!collapsed && hasChildren ? (
+        <div
+          className={cn(
+            'mt-2 flex flex-col gap-3 border-l-2 border-line/40 pb-1 pl-3',
+            node.items.length === 0 && 'mt-0.5',
+          )}
+          style={depth > 0 ? { marginLeft: 2 } : undefined}
+        >
+          {node.children.map((child) => (
+            <ShelfBranch
+              key={child.key}
+              node={child}
+              collapsedKeys={collapsedKeys}
+              onToggle={onToggle}
+              selectedKey={selectedKey}
+              zoom={zoom}
+              pinnedKeys={pinnedKeys}
+              onTogglePinShelf={onTogglePinShelf}
+              onOpen={onOpen}
+              onHover={onHover}
+              onContextMenu={onContextMenu}
+              onTogglePin={onTogglePin}
+              unit={unit}
+              depth={depth + 1}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
   )
 }

@@ -38,8 +38,8 @@ import {
   sortItems,
   tagFacets,
 } from '@/lib/library/filter'
-import { DIMENSION_LABELS, NOTE_DIMENSIONS, buildShelves } from '@/lib/shelf'
-import { ShelfRow } from '@/components/shelf/ShelfRow'
+import { DIMENSION_LABELS, NOTE_DIMENSIONS, buildShelfTree, shelfTreeKeys, type ShelfNode } from '@/lib/shelf'
+import { ShelfBranch } from '@/components/shelf/ShelfRow'
 import { LibraryTopBar } from '@/components/shelf/LibraryTopBar'
 import { ShelfBoard, ShelfToolbar } from '@/components/shelf/ShelfToolbar'
 import { ItemHoverCard } from '@/components/shelf/ItemHoverCard'
@@ -120,13 +120,15 @@ export function NotesLibrary({
   // 平铺列表不看置顶；分组/书架时组内才让置顶靠前
   const filtered = useMemo(() => sortItems(matched, sort, { pinnedFirst: false }), [matched, sort])
   const groups = useMemo(() => groupByField(matched, sort), [matched, sort])
-  const builtShelves = useMemo(() => buildShelves(matched, dimension, sort), [matched, dimension, sort])
+  // 领域支持 `/` 多级路径（机器学习/Transformer），树渲染；其他维度一层扁平
+  const shelfTree = useMemo(() => buildShelfTree(matched, dimension, sort), [matched, dimension, sort])
   // 置顶的层排在最前面（与文献书架同一套交互）
   const shelves = useMemo(() => {
-    if (pinnedShelves.length === 0) return builtShelves
-    const rank = (key: string) => (pinnedShelves.includes(key) ? 0 : 1)
-    return [...builtShelves].sort((a, b) => rank(a.key) - rank(b.key))
-  }, [builtShelves, pinnedShelves])
+    if (pinnedShelves.length === 0) return shelfTree
+    const rank = (node: ShelfNode) => (pinnedShelves.includes(node.key) ? 0 : 1)
+    return [...shelfTree].sort((a, b) => rank(a) - rank(b))
+  }, [shelfTree, pinnedShelves])
+  const allShelfKeys = useMemo(() => shelfTreeKeys(shelfTree), [shelfTree])
   const facets = useMemo(() => ({ fields: fieldFacets(items), tags: tagFacets(items) }), [items])
 
   // 状态页签：文献笔记用阅读状态，独立笔记用草稿/在写/归档，两类并存时都列出来
@@ -303,7 +305,7 @@ export function NotesLibrary({
           type="button"
           title="全部收起"
           aria-label="全部收起"
-          onClick={() => setCollapsed(shelves.map((shelf) => shelf.key))}
+          onClick={() => setCollapsed(allShelfKeys)}
           className="inline-flex size-6 items-center justify-center rounded-md hover:bg-surface-2 hover:text-ink"
         >
           <ChevronsDownUp className="size-3.5" />
@@ -332,15 +334,15 @@ export function NotesLibrary({
 
   const shelfNode = (
     <div className="flex flex-col gap-5 px-2 py-2">
-      {shelves.map((shelf) => (
-        <ShelfRow
-          key={shelf.key}
-          group={shelf}
-          collapsed={collapsed.includes(shelf.key)}
+      {shelves.map((node) => (
+        <ShelfBranch
+          key={node.key}
+          node={node}
+          collapsedKeys={collapsed}
           onToggle={toggleShelf}
           selectedKey={null}
           zoom={zoom}
-          pinned={pinnedShelves.includes(shelf.key)}
+          pinnedKeys={pinnedShelves}
           onTogglePinShelf={toggleShelfPin}
           onOpen={open}
           onHover={(item, rect) => setHover(item && rect ? { item, rect } : null)}
@@ -505,16 +507,16 @@ export function NotesLibrary({
               dimensions={DIMENSIONS}
               dimension={dimension}
               onDimension={setDimension}
-              summary={`${shelves.length} 层 · ${filtered.length} 篇`}
+              summary={`${shelfTree.length} 层 · ${filtered.length} 篇`}
               hasFilter={hasFilter}
               onResetFilter={resetFilter}
-              collapsible={shelves.length > 0}
-              allCollapsed={shelves.length > 0 && shelves.every((shelf) => collapsed.includes(shelf.key))}
+              collapsible={shelfTree.length > 0}
+              allCollapsed={allShelfKeys.length > 0 && allShelfKeys.every((key) => collapsed.includes(key))}
               onToggleAll={() =>
                 setCollapsed(
-                  shelves.length > 0 && shelves.every((shelf) => collapsed.includes(shelf.key))
+                  allShelfKeys.length > 0 && allShelfKeys.every((key) => collapsed.includes(key))
                     ? []
-                    : shelves.map((shelf) => shelf.key),
+                    : allShelfKeys,
                 )
               }
               zoom={zoom}
@@ -523,15 +525,15 @@ export function NotesLibrary({
               onZoomReset={() => setShelfZoom(1)}
             />
             <ShelfBoard showEmpty={shelves.length === 0} empty={emptyNode}>
-              {shelves.map((shelf) => (
-                <ShelfRow
-                  key={shelf.key}
-                  group={shelf}
-                  collapsed={collapsed.includes(shelf.key)}
+              {shelves.map((node) => (
+                <ShelfBranch
+                  key={node.key}
+                  node={node}
+                  collapsedKeys={collapsed}
                   onToggle={toggleShelf}
                   selectedKey={null}
                   zoom={zoom}
-                  pinned={pinnedShelves.includes(shelf.key)}
+                  pinnedKeys={pinnedShelves}
                   onTogglePinShelf={toggleShelfPin}
                   onOpen={open}
                   onHover={(item, rect) => setHover(item && rect ? { item, rect } : null)}
