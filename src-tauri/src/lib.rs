@@ -583,7 +583,7 @@ fn create_main_window<R: Runtime, M: Manager<R>>(manager: &M, dir: &std::path::P
         .cloned()
         .ok_or_else(|| "tauri.conf.json 里缺少窗口配置".to_string())?;
     let extra = std::env::var("SCHOLARBOX_WEBVIEW_ARGS").unwrap_or_default();
-    let builder = tauri::WebviewWindowBuilder::from_config(manager, &cfg);
+    let builder = tauri::WebviewWindowBuilder::from_config(manager, &cfg).map_err(|err| err.to_string())?;
     let builder = if extra.trim().is_empty() {
         builder
     } else {
