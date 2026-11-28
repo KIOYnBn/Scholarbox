@@ -17,6 +17,7 @@ import {
 import { importMarkdownFiles, pickMarkdownFiles } from '@/lib/notes/import'
 import { GraphDialog } from '@/components/notes/GraphView'
 import { AttachmentsDialog } from '@/components/notes/AttachmentsDialog'
+import { ConfirmDialog, type ConfirmRequest } from '@/components/ui/ConfirmDialog'
 import { useVaultStore } from '@/stores/vault'
 import { useLibraryStore } from '@/stores/library'
 import { useStandaloneNotesStore } from '@/stores/standalone'
@@ -106,6 +107,7 @@ export function NotesLibrary({
   const [hover, setHover] = useState<{ item: LibraryItem; rect: DOMRect } | null>(null)
   const [menu, setMenu] = useState<{ item: LibraryItem; at: { x: number; y: number } } | null>(null)
   const [metaFile, setMetaFile] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
   // 文献笔记：只收「写了内容」的那些，空模板不算笔记
@@ -205,9 +207,14 @@ export function NotesLibrary({
 
   const remove = (item: LibraryItem) => {
     if (!item.file) return
-    if (window.confirm(`删除笔记「${item.title}」？文件会从 notes/ 里移除。`)) {
-      void removeNote(item.file)
-    }
+    const file = item.file
+    setConfirm({
+      title: `删除笔记「${item.title}」？`,
+      description: '文件会从 notes/ 里移除，此操作不可撤销。',
+      confirmLabel: '删除',
+      danger: true,
+      onConfirm: () => void removeNote(file),
+    })
   }
 
   const toggleShelf = (key: string) => {
@@ -432,6 +439,7 @@ export function NotesLibrary({
       <MetaDialog />
       <GraphDialog />
       <AttachmentsDialog />
+      <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </>
   )
 
@@ -710,8 +718,6 @@ function SortButton({
           </option>
         ))}
       </select>
-      <GraphDialog />
-      <AttachmentsDialog />
     </div>
   )
 }

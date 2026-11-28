@@ -65,19 +65,28 @@ export class NotesRepository {
   async list(): Promise<StandaloneNote[]> {
     if (!(await this.fs.exists(NOTES_DIR))) return []
     const entries = await this.fs.list(NOTES_DIR)
-    const notes: StandaloneNote[] = []
-    for (const entry of entries) {
-      if (entry.kind !== 'file' || !entry.name.endsWith('.md')) continue
-      try {
-        const text = await this.fs.readText(join(NOTES_DIR, entry.name))
-        const stat = await this.fs.stat(join(NOTES_DIR, entry.name)).catch(() => null)
-        const mtime = stat?.mtimeMs != null ? new Date(stat.mtimeMs).toISOString() : null
-        notes.push(toNote(entry.name, text, mtime))
-      } catch (err) {
-        console.warn('[notes] 读取失败，已跳过', entry.name, err)
-      }
-    }
-    return notes.sort((a, b) => (b.updatedAt ?? b.mtime ?? '').localeCompare(a.updatedAt ?? a.mtime ?? ''))
+    const names = entries
+      .filter((entry) => entry.kind === 'file' && entry.name.endsWith('.md'))
+      .map((entry) => entry.name)
+    // 并行读取：每篇笔记两三次 IPC（正文 + stat），串行的话大库切一次等好几秒
+    const notes = await Promise.all(
+      names.map(async (name) => {
+        try {
+          const [text, stat] = await Promise.all([
+            this.fs.readText(join(NOTES_DIR, name)),
+            this.fs.stat(join(NOTES_DIR, name)).catch(() => null),
+          ])
+          const mtime = stat?.mtimeMs != null ? new Date(stat.mtimeMs).toISOString() : null
+          return toNote(name, text, mtime)
+        } catch (err) {
+          console.warn('[notes] 读取失败，已跳过', name, err)
+          return null
+        }
+      }),
+    )
+    return notes
+      .filter((note): note is StandaloneNote => note !== null)
+      .sort((a, b) => (b.updatedAt ?? b.mtime ?? '').localeCompare(a.updatedAt ?? a.mtime ?? ''))
   }
 
   async read(file: string): Promise<string> {

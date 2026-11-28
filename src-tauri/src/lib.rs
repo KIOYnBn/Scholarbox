@@ -564,6 +564,12 @@ pub fn run() {
 ///
 /// 上一次尝试失败可能留下一个半成品窗口，第二次建同名窗口会报 label 重复，
 /// 所以先把它清掉 —— 否则重试永远失败，真正的错误还会被这个「重复 label」盖住。
+///
+/// `SCHOLARBOX_WEBVIEW_ARGS` 环境变量：追加到 WebView2 的浏览器参数后面。
+/// wry 总是显式设置 additionalBrowserArguments（会盖掉 WebView2 自己的
+/// `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 环境变量），自动化测试要开
+/// `--remote-debugging-port` 只能走这里：
+/// `SCHOLARBOX_WEBVIEW_ARGS="--remote-debugging-port=9222"`.
 #[cfg(windows)]
 fn create_main_window<R: Runtime, M: Manager<R>>(manager: &M, dir: &std::path::Path) -> Result<(), String> {
     if let Some(existing) = manager.get_webview_window("main") {
@@ -576,7 +582,17 @@ fn create_main_window<R: Runtime, M: Manager<R>>(manager: &M, dir: &std::path::P
         .first()
         .cloned()
         .ok_or_else(|| "tauri.conf.json 里缺少窗口配置".to_string())?;
-    tauri::WebviewWindowBuilder::from_config(manager, &cfg)
+    let extra = std::env::var("SCHOLARBOX_WEBVIEW_ARGS").unwrap_or_default();
+    let builder = tauri::WebviewWindowBuilder::from_config(manager, &cfg);
+    let builder = if extra.trim().is_empty() {
+        builder
+    } else {
+        // wry 的默认参数关掉了 mini menu / smart screen，追加时带上保持行为一致
+        builder.additional_browser_args(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection ".to_string() + extra.trim(),
+        )
+    };
+    builder
         .and_then(|window| window.data_directory(dir.to_path_buf()).build())
         .map(|_| ())
         .map_err(|err| err.to_string())

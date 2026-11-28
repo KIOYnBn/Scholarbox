@@ -26,6 +26,7 @@ import { LibraryTopBar } from './LibraryTopBar'
 import { ShelfBoard, ShelfToolbar } from './ShelfToolbar'
 import { ItemHoverCard } from './ItemHoverCard'
 import { ProgressBar } from '@/components/ui/ProgressBar'
+import { ConfirmDialog, type ConfirmRequest } from '@/components/ui/ConfirmDialog'
 
 /** 文献书库主界面（启动默认页）。骨架与笔记书架共用 LibraryTopBar / ShelfToolbar / ShelfBoard。 */
 export function LibraryHome() {
@@ -60,6 +61,7 @@ export function LibraryHome() {
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [hover, setHover] = useState<{ item: LibraryItem; rect: DOMRect } | null>(null)
   const [menu, setMenu] = useState<{ item: LibraryItem; at: { x: number; y: number } } | null>(null)
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
   // 书架和列表共用同一份筛选结果：搜索、领域、星级、标签、状态全部生效
@@ -138,9 +140,14 @@ export function LibraryHome() {
 
   const remove = (item: LibraryItem) => {
     if (!item.paper) return
-    if (window.confirm(`删除「${item.title}」？整个文件夹（PDF、笔记、图片）都会从磁盘移除。`)) {
-      void removePaper(item.paper.dir)
-    }
+    const dir = item.paper.dir
+    setConfirm({
+      title: `删除「${item.title}」？`,
+      description: '整个文件夹（PDF、笔记、图片）都会从磁盘移除，此操作不可撤销。',
+      confirmLabel: '删除',
+      danger: true,
+      onConfirm: () => void removePaper(dir),
+    })
   }
 
   const openNoteFor = (item: LibraryItem) => {
@@ -340,6 +347,7 @@ export function LibraryHome() {
 
       <StandaloneNoteDialog />
       <MetaDialog />
+      <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </div>
   )
 }

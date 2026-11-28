@@ -10,6 +10,7 @@ import {
   lfsEndpoint,
   lfsObjectPath,
   loadLfsState,
+  oidForLfsFile,
   parseLfsPointer,
   setLfsThresholdForTest,
   sha256Hex,
@@ -132,6 +133,46 @@ describe('Git LFS', () => {
     expect(await vault.readText('papers/remote.pdf')).toBe('真实的大内容')
     const state = await loadLfsState(vault)
     expect(state.files['papers/remote.pdf']).toBe(oid)
+  })
+
+  it('stat 缓存：size+mtime 没变时复用 oid 不再读文件；变了才重新哈希', async () => {
+    const vault = new MemoryVaultFS()
+    await initRepo(vault, { url: 'https://github.com/o/r.git', branch: 'main', token: 't' })
+    await vault.mkdir('papers')
+    await vault.writeText('papers/big.pdf', BIG)
+    await commitAll(vault, 'init', author)
+
+    const state = await loadLfsState(vault)
+    const filepath = 'papers/big.pdf'
+    expect(state.stats[filepath]).toBeDefined()
+
+    // 命中缓存：不读文件（refreshed=false）、返回同一 oid
+    const first = await oidForLfsFile(vault, filepath, state)
+    expect(first.refreshed).toBe(false)
+    expect(first.oid).toBe(state.files[filepath])
+
+    // 内容变了（size 变）：重新哈希并刷新缓存
+    await vault.writeText(filepath, BIG + '改')
+    const second = await oidForLfsFile(vault, filepath, state)
+    expect(second.refreshed).toBe(true)
+    expect(second.oid).not.toBe(state.files[filepath])
+    expect(state.stats[filepath]?.oid).toBe(second.oid)
+
+    // 文件不存在：返回 null
+    await vault.remove(filepath)
+    expect(await oidForLfsFile(vault, filepath, state)).toEqual({ oid: null, refreshed: false })
+  })
+
+  it('commitAll 幂等：内容没变时第二次提交返回 null', async () => {
+    const vault = new MemoryVaultFS()
+    await initRepo(vault, { url: 'https://github.com/o/r.git', branch: 'main', token: 't' })
+    await vault.mkdir('papers')
+    await vault.writeText('papers/big.pdf', BIG)
+    await vault.writeText('small.md', '# 小')
+    expect(await commitAll(vault, 'init', author)).not.toBeNull()
+    expect(await commitAll(vault, 'again', author)).toBeNull()
+    const summary = await changeSummary(vault)
+    expect(summary.added + summary.modified + summary.deleted).toBe(0)
   })
 })
 

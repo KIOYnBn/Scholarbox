@@ -6,6 +6,7 @@ import { useOpenWikiTarget } from '@/hooks/useOpenWikiTarget'
 import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
 import { Modal } from '@/components/ui/Modal'
+import { ConfirmDialog, type ConfirmRequest } from '@/components/ui/ConfirmDialog'
 import { useLibraryStore } from '@/stores/library'
 import { paperNoteFile } from '@/lib/library/item'
 import { useSettingsStore } from '@/stores/settings'
@@ -170,6 +171,7 @@ function NotePane({
 
   const [renaming, setRenaming] = useState(false)
   const [draftTitle, setDraftTitle] = useState('')
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null)
 
   useEffect(() => {
     setRenaming(false)
@@ -212,13 +214,23 @@ function NotePane({
     }
   }
 
-  const remove = async () => {
+  const remove = () => {
     if (!standalone) return
-    if (!window.confirm(`删除「${standalone.title}」？文件会从 notes/ 里移除。`)) return
-    await removeNote(standalone.file)
-    // 被删的是哪一栏就关哪一栏；单栏状态下等于关掉整个视图
-    if (rightPane) closeNoteB()
-    else onClose()
+    const file = standalone.file
+    setConfirm({
+      title: `删除「${standalone.title}」？`,
+      description: '文件会从 notes/ 里移除，此操作不可撤销。',
+      confirmLabel: '删除',
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          await removeNote(file)
+          // 被删的是哪一栏就关哪一栏；单栏状态下等于关掉整个视图
+          if (rightPane) closeNoteB()
+          else onClose()
+        })()
+      },
+    })
   }
 
   return (
@@ -415,6 +427,7 @@ function NotePane({
           />
         )}
       </div>
+      <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </>
   )
 }

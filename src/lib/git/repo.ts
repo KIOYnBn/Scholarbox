@@ -9,6 +9,7 @@ import {
   isLfsCandidate,
   loadLfsState,
   saveLfsState,
+  oidForLfsFile,
   sha256Hex,
   smudgeWorkdirPointers,
   stageLfsPointer,
@@ -241,16 +242,24 @@ export async function initRepo(vault: VaultFS, remote: GitRemoteConfig): Promise
   }
 }
 
+/** statusMatrix 的过滤：.git 目录本来就会被 isomorphic-git 忽略；LFS 指针文件
+ * （工作区是真实内容、索引是指针）必须排除 —— 否则 statusMatrix 会把每个
+ * 大 PDF 整个读进来算哈希，大仓库的刷新/切库就是几分钟的磁盘搬运。 */
+function nonLfsFilter(state: { files: Record<string, string> }): (filepath: string) => boolean {
+  return (filepath) => !(filepath in state.files)
+}
+
 /** 本地有没有未提交改动 */
 export async function changeSummary(vault: VaultFS): Promise<GitChangeSummary> {
   const fs = fsOf(vault)
   if (!(await isRepo(vault))) return { added: 0, modified: 0, deleted: 0, files: [] }
-  const rows = await git.statusMatrix({ fs, dir: '' })
   const state = await loadLfsState(vault)
+  const rows = await git.statusMatrix({ fs, dir: '', filter: nonLfsFilter(state) })
   const files: string[] = []
   let added = 0
   let modified = 0
   let deleted = 0
+  let stateDirty = false
   for (const [filepath, head, workdir, stage] of rows) {
     if (filepath.startsWith('.git/')) continue
     if (head === 0 && workdir === 2) {
@@ -263,16 +272,16 @@ export async function changeSummary(vault: VaultFS): Promise<GitChangeSummary> {
       files.push(filepath)
       continue
     }
-    // LFS 文件：工作区是真实内容、索引是指针，statusMatrix 永远报 dirty。
-    // 用内容 sha256 判断真实改动；超过阈值但还没转过指针的也提示要提交。
+    // 曾经走 LFS、后来变小了（不再是大文件）：按内容改动算
     if (workdir !== 0) {
       const stat = await vault.stat(filepath).catch(() => null)
       if (stat && isLfsCandidate(stat.size)) {
-        const bytes = await vault.readBytes(filepath).catch(() => null)
-        const oid = bytes ? await sha256Hex(bytes) : null
-        if (oid && oid === state.files[filepath]) continue
-        modified += 1
-        files.push(filepath)
+        const result = await oidForLfsFile(vault, filepath, state)
+        if (result.refreshed) stateDirty = true
+        if (result.oid && result.oid !== state.files[filepath]) {
+          modified += 1
+          files.push(filepath)
+        }
         continue
       }
     }
@@ -282,6 +291,25 @@ export async function changeSummary(vault: VaultFS): Promise<GitChangeSummary> {
       files.push(filepath)
     }
   }
+  // 指针文件本体不在矩阵里，单独走一遍：stat 缓存命中（size+mtime 没变）就不读文件
+  await Promise.all(
+    Object.keys(state.files).map(async (filepath) => {
+      const stat = await vault.stat(filepath).catch(() => null)
+      if (!stat || stat.isDir) {
+        deleted += 1
+        files.push(filepath)
+        return
+      }
+      const result = await oidForLfsFile(vault, filepath, state)
+      if (result.refreshed) stateDirty = true
+      if (result.oid === null || result.oid !== state.files[filepath]) {
+        modified += 1
+        files.push(filepath)
+      }
+    }),
+  )
+  // 首次扫描会把 stat 缓存补齐，写回去后续刷新就零读取了
+  if (stateDirty) await saveLfsState(vault, state).catch(() => undefined)
   return { added, modified, deleted, files: files.slice(0, 50) }
 }
 
@@ -300,34 +328,56 @@ export async function commitAll(
 ): Promise<CommitResult | null> {
   const fs = fsOf(vault)
   if (!(await isRepo(vault))) throw new GitError('这个文献库还没有初始化 Git', '先在同步设置里点「连接仓库」')
-  const rows = await git.statusMatrix({ fs, dir: '' })
   const state = await loadLfsState(vault)
   let stateDirty = false
   let changes = 0
+
+  // ── 先处理已在 LFS 名册里的文件（不进 statusMatrix，见 changeSummary 注释）──
+  for (const filepath of Object.keys(state.files)) {
+    const stat = await vault.stat(filepath).catch(() => null)
+    if (!stat || stat.isDir) {
+      // 文件被删了：索引里的指针移除（矩阵里看不到这一行，这里单独处理）
+      await git.remove({ fs, dir: '', filepath }).catch(() => undefined)
+      delete state.files[filepath]
+      delete state.stats[filepath]
+      stateDirty = true
+      continue
+    }
+    const result = await oidForLfsFile(vault, filepath, state)
+    if (result.refreshed) stateDirty = true
+    if (result.oid === null || result.oid === state.files[filepath]) continue
+    await stageLfsPointer(vault, filepath, result.oid, stat.size)
+    state.files[filepath] = result.oid
+    delete state.uploaded[result.oid]
+    stateDirty = true
+    changes += 1
+  }
+
+  const rows = await git.statusMatrix({ fs, dir: '', filter: nonLfsFilter(state) })
   for (const [filepath, head, workdir, stage] of rows) {
     if (filepath.startsWith('.git/')) continue
     if (workdir === 0) {
       if (head !== 0) {
-        await git.remove({ fs, dir: '', filepath })
+        await git.remove({ fs, dir: '', filepath }).catch(() => undefined)
         changes += 1
       }
       if (state.files[filepath]) {
         delete state.files[filepath]
+        delete state.stats[filepath]
         stateDirty = true
       }
       continue
     }
     // LFS 分流：超过阈值的文件提交指针，真实内容走 LFS 服务器。
-    // 内容没变（sha256 一致）时不算改动 —— statusMatrix 会因为
-    // 「工作区是真实内容、索引是指针」而永远报 dirty，必须在这里压掉。
+    // 内容没变（sha256 一致，stat 缓存命中时连文件都不用读）时不算改动。
     const stat = await vault.stat(filepath).catch(() => null)
     if (stat && isLfsCandidate(stat.size)) {
-      const bytes = await vault.readBytes(filepath)
-      const oid = await sha256Hex(bytes)
-      if (state.files[filepath] === oid) continue
-      await stageLfsPointer(vault, filepath, oid, bytes.byteLength)
-      state.files[filepath] = oid
-      delete state.uploaded[oid]
+      const result = await oidForLfsFile(vault, filepath, state)
+      if (result.refreshed) stateDirty = true
+      if (result.oid === null || result.oid === state.files[filepath]) continue
+      await stageLfsPointer(vault, filepath, result.oid, stat.size)
+      state.files[filepath] = result.oid
+      delete state.uploaded[result.oid]
       stateDirty = true
       changes += 1
       continue
@@ -335,6 +385,7 @@ export async function commitAll(
     // 曾经走 LFS 现在变小了：清掉状态，按普通文件提交
     if (state.files[filepath]) {
       delete state.files[filepath]
+      delete state.stats[filepath]
       stateDirty = true
     }
     if (head === 1 && workdir === 1 && stage === 1) continue

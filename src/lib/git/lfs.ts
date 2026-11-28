@@ -34,10 +34,16 @@ export interface LfsState {
   files: Record<string, string>
   /** 已确认上传到服务器的 oid */
   uploaded: Record<string, true>
+  /**
+   * stat 缓存：文件路径 → 内容 oid + 采集时的 size/mtime。
+   * size 和 mtime 都没变就复用 oid，不必读整个大文件算哈希——
+   * 大仓库切库 / 刷新时这才不会反复搬运几十 MB 的 PDF。
+   */
+  stats: Record<string, { oid: string; size: number; mtimeMs: number }>
 }
 
 export function emptyLfsState(): LfsState {
-  return { files: {}, uploaded: {} }
+  return { files: {}, uploaded: {}, stats: {} }
 }
 
 export function isLfsCandidate(size: number): boolean {
@@ -50,7 +56,7 @@ export async function loadLfsState(vault: VaultFS): Promise<LfsState> {
   try {
     const text = await vault.readText(STATE_PATH)
     const parsed = JSON.parse(text) as Partial<LfsState>
-    return { files: parsed.files ?? {}, uploaded: parsed.uploaded ?? {} }
+    return { files: parsed.files ?? {}, uploaded: parsed.uploaded ?? {}, stats: parsed.stats ?? {} }
   } catch {
     return emptyLfsState()
   }
@@ -81,23 +87,61 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
     .join('')
 }
 
+export interface LfsOidResult {
+  oid: string | null
+  /** 本次是否读了文件并写入新的 stat 缓存（调用方据此决定要不要落盘状态） */
+  refreshed: boolean
+}
+
+/**
+ * 拿一个 LFS 候选文件的内容 sha256：stat 缓存命中（size + mtime 都没变）直接复用，
+ * 不读文件。只有文件真的动过才重新读 + 哈希，并把新 stat 写回缓存。
+ * 文件不存在时返回 { oid: null, refreshed: false }。
+ */
+export async function oidForLfsFile(vault: VaultFS, filepath: string, state: LfsState): Promise<LfsOidResult> {
+  const stat = await vault.stat(filepath).catch(() => null)
+  if (!stat || stat.isDir) return { oid: null, refreshed: false }
+  const cached = state.stats[filepath]
+  if (
+    cached &&
+    cached.size === stat.size &&
+    cached.mtimeMs != null &&
+    stat.mtimeMs != null &&
+    cached.mtimeMs === stat.mtimeMs
+  ) {
+    return { oid: cached.oid, refreshed: false }
+  }
+  const bytes = await vault.readBytes(filepath).catch(() => null)
+  if (!bytes) return { oid: null, refreshed: false }
+  const oid = await sha256Hex(bytes)
+  state.stats[filepath] = { oid, size: stat.size, mtimeMs: stat.mtimeMs ?? -1 }
+  return { oid, refreshed: true }
+}
+
 export function lfsObjectPath(oid: string): string {
   return `.git/lfs/objects/${oid.slice(0, 2)}/${oid.slice(2, 4)}/${oid}`
 }
 
 /**
  * 提交时把文件转成 LFS 指针：真实内容存本地 LFS 对象库，
- * git 索引里写指针 blob。文件内容没变时返回 false（不算改动）。
+ * git 索引里写指针 blob。调用方已经算好 oid 时可把 bytes 一起传进来，
+ * 免得对象库缺对象时把同一个大文件再读一遍。
  */
-export async function stageLfsPointer(vault: VaultFS, filepath: string, oid: string, size: number): Promise<void> {
+export async function stageLfsPointer(
+  vault: VaultFS,
+  filepath: string,
+  oid: string,
+  size: number,
+  bytes?: Uint8Array,
+): Promise<void> {
   const pointer = formatLfsPointer(oid, size)
   // 本地对象库（已存在则跳过 —— 内容一样）
   const objectPath = lfsObjectPath(oid)
   if (!(await vault.exists(objectPath).catch(() => false))) {
-    const bytes = await vault.readBytes(filepath)
+    const content = bytes ?? (await vault.readBytes(filepath))
     const slash = objectPath.lastIndexOf('/')
     await vault.mkdir(objectPath.slice(0, slash)).catch(() => undefined)
-    await vault.writeBytes(objectPath, bytes)
+    await vault.writeBytes(objectPath, content)
   }
   const fs = createGitFs(vault)
   const blobOid = await git.writeBlob({ fs, dir: '', blob: new TextEncoder().encode(pointer) })
@@ -321,6 +365,9 @@ export async function smudgeWorkdirPointers(
     if (!bytes) continue
     await vault.writeBytes(item.path, bytes)
     state.files[item.path] = item.oid
+    // 刚写回的内容顺手记下 stat，下次刷新时不用再读一遍算哈希
+    const stat = await vault.stat(item.path).catch(() => null)
+    if (stat) state.stats[item.path] = { oid: item.oid, size: stat.size, mtimeMs: stat.mtimeMs ?? -1 }
     smudged += 1
   }
   if (smudged > 0) await saveLfsState(vault, state)

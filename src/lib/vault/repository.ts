@@ -72,6 +72,9 @@ export class VaultRepository {
   /** 仓库显示名，写进 vault.json；由注册表传进来，不再硬编码 MyVault */
   readonly name: string
 
+  /** note.md → <标题>.md 迁移是幂等的：每个实例只查一遍，list 不再重复扫全库 */
+  private migrated = false
+
   constructor(
     readonly fs: VaultFS,
     options: { name?: string } = {},
@@ -138,8 +141,11 @@ export class VaultRepository {
 
   async read(dir: string): Promise<PaperRecord> {
     const base = this.paperPath(dir)
+    // meta 的内容决定笔记文件名，但 PDF 体积和附件列表跟它无关 —— 三路并行
     let meta: PaperMeta
     let metaOk = false
+    const pdfStatPromise = this.fs.stat(join(base, PDF_NAME)).catch(() => null)
+    const assetsPromise = this.fs.list(join(base, ASSETS_DIR)).catch(() => [])
     try {
       meta = parseMeta(await this.fs.readText(join(base, META_NAME)), { title: dir })
       metaOk = true
@@ -164,20 +170,15 @@ export class VaultRepository {
 
     let hasPdf = false
     let pdfSize = 0
-    const pdfStat = await this.fs.stat(join(base, PDF_NAME))
+    const pdfStat = await pdfStatPromise
     if (pdfStat && !pdfStat.isDir) {
       hasPdf = true
       pdfSize = pdfStat.size
     }
 
-    let assets: string[] = []
-    try {
-      assets = (await this.fs.list(join(base, ASSETS_DIR)))
-        .filter((e) => e.kind === 'file')
-        .map((e) => join(base, ASSETS_DIR, e.name))
-    } catch {
-      assets = []
-    }
+    const assets = (await assetsPromise)
+      .filter((e) => e.kind === 'file')
+      .map((e) => join(base, ASSETS_DIR, e.name))
 
     return { dir, meta, metaOk, note, hasPdf, pdfSize, assets, path: base }
   }
@@ -294,15 +295,22 @@ export class VaultRepository {
   /**
    * 老库迁移：papers/<dir>/note.md → papers/<dir>/<标题>.md，meta.json 记下 noteName。
    * 双链要求唯一的文件名 —— 全库都叫 note.md 时按名字引用无从谈起。
-   * 每次读库跑一遍，已迁移的（noteName 非空）直接跳过。
+   * 每个仓库实例只跑一遍（老库第一次 list 时完成迁移），之后的 list 直接跳过；
+   * 已迁移的（noteName 非空）也不会再动。
    */
   private async migrateNoteNames(): Promise<void> {
+    if (this.migrated) return
+    this.migrated = true
     const dirs = await this.paperDirs().catch(() => [])
-    for (const dir of dirs) {
+    const metas = await Promise.all(
+      dirs.map((dir) => this.readMetaLite(dir).catch(() => metaFromFolder(dir))),
+    )
+    for (let index = 0; index < dirs.length; index++) {
+      const dir = dirs[index]
+      const meta = metas[index]
       try {
-        const base = this.paperPath(dir)
-        const meta = await this.readMetaLite(dir)
         if (meta.noteName?.trim()) continue
+        const base = this.paperPath(dir)
         const legacy = join(base, NOTE_NAME)
         if (!(await this.fs.exists(legacy))) continue
         const existing = new Set(

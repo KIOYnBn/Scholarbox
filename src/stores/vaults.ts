@@ -327,8 +327,7 @@ export const useVaultsStore = create<VaultsState>()((set, get) => ({
           })
           return false
         }
-        await useLibraryStore.getState().load()
-        await useStandaloneNotesStore.getState().load()
+        await Promise.all([useLibraryStore.getState().load(), useStandaloneNotesStore.getState().load()])
         await get().touchActive()
       }
       set({ busy: false })
@@ -421,8 +420,7 @@ export const useVaultsStore = create<VaultsState>()((set, get) => ({
         if (next) {
           const ok = await useVaultStore.getState().openEntry(next)
           if (ok) {
-            await useLibraryStore.getState().load()
-            await useStandaloneNotesStore.getState().load()
+            await Promise.all([useLibraryStore.getState().load(), useStandaloneNotesStore.getState().load()])
           }
         }
       }
@@ -485,13 +483,16 @@ export const useVaultsStore = create<VaultsState>()((set, get) => ({
         return false
       }
 
-      // 4. 重载文献 + 独立笔记 + Git 状态
-      await useLibraryStore.getState().load()
-      await useStandaloneNotesStore.getState().load()
-      await useSyncStore.getState().refresh()
-      await useSyncStore.getState().loadHistory()
+      // 4. 重载文献 + 独立笔记（并行）；Git 状态不挡切换 —— 大仓库的
+      //    statusMatrix 要扫全库，放后台跑，界面先起来
+      await Promise.all([useLibraryStore.getState().load(), useStandaloneNotesStore.getState().load()])
       await get().touchActive()
       set({ busy: false })
+      void useSyncStore
+        .getState()
+        .refresh()
+        .then(() => useSyncStore.getState().loadHistory())
+        .catch(() => undefined)
       return true
     } catch (err) {
       set({ busy: false, error: err instanceof Error ? err.message : String(err) })
@@ -512,8 +513,7 @@ export const useVaultsStore = create<VaultsState>()((set, get) => ({
       set({ error: useVaultStore.getState().error })
       return
     }
-    await useLibraryStore.getState().load()
-    await useStandaloneNotesStore.getState().load()
+    await Promise.all([useLibraryStore.getState().load(), useStandaloneNotesStore.getState().load()])
   },
 
   async touchActive() {
