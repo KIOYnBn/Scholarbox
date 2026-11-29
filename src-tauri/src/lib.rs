@@ -588,12 +588,14 @@ fn create_main_window<R: Runtime, M: Manager<R>>(manager: &M, dir: &std::path::P
         builder
     } else {
         // wry 的默认参数关掉了 mini menu / smart screen，追加时带上保持行为一致
-        builder.additional_browser_args(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection ".to_string() + extra.trim(),
-        )
+        builder.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection {}",
+            extra.trim()
+        ))
     };
     builder
-        .and_then(|window| window.data_directory(dir.to_path_buf()).build())
+        .data_directory(dir.to_path_buf())
+        .build()
         .map(|_| ())
         .map_err(|err| err.to_string())
 }
