@@ -39,10 +39,11 @@ import {
   sortItems,
   tagFacets,
 } from '@/lib/library/filter'
-import { DIMENSION_LABELS, NOTE_DIMENSIONS, buildShelfTree, shelfTreeKeys, type ShelfNode } from '@/lib/shelf'
+import { DIMENSION_LABELS, NOTE_DIMENSIONS, buildShelfTree, flattenShelfTree, limitShelfTreeDepth, shelfTreeKeys, type ShelfNode } from '@/lib/shelf'
 import { ShelfBranch } from '@/components/shelf/ShelfRow'
 import { LibraryTopBar } from '@/components/shelf/LibraryTopBar'
 import { ShelfBoard, ShelfToolbar } from '@/components/shelf/ShelfToolbar'
+import { ShelfToc } from '@/components/shelf/ShelfToc'
 import { ItemHoverCard } from '@/components/shelf/ItemHoverCard'
 import { ShelfContextMenu } from '@/components/shelf/ShelfContextMenu'
 import { ItemRow } from '@/components/library/ItemRow'
@@ -108,6 +109,8 @@ export function NotesLibrary({
   const [menu, setMenu] = useState<{ item: LibraryItem; at: { x: number; y: number } } | null>(null)
   const [metaFile, setMetaFile] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null)
+  const shelfLevels = useUiStore((s) => s.shelfLevels)
+  const setShelfLevels = useUiStore((s) => s.setShelfLevels)
   const searchRef = useRef<HTMLInputElement>(null)
 
   // 文献笔记：只收「写了内容」的那些，空模板不算笔记
@@ -123,7 +126,10 @@ export function NotesLibrary({
   const filtered = useMemo(() => sortItems(matched, sort, { pinnedFirst: false }), [matched, sort])
   const groups = useMemo(() => groupByField(matched, sort), [matched, sort])
   // 领域支持 `/` 多级路径（机器学习/Transformer），树渲染；其他维度一层扁平
-  const shelfTree = useMemo(() => buildShelfTree(matched, dimension, sort), [matched, dimension, sort])
+  const fullTree = useMemo(() => buildShelfTree(matched, dimension, sort), [matched, dimension, sort])
+  // 「显示层级」：默认只看顶层书架，想看更深再调（剪掉的是树的深度，不是书目）
+  const shelfTree = useMemo(() => limitShelfTreeDepth(fullTree, shelfLevels), [fullTree, shelfLevels])
+  const tocEntries = useMemo(() => flattenShelfTree(shelfTree), [shelfTree])
   // 置顶的层排在最前面（与文献书架同一套交互）
   const shelves = useMemo(() => {
     if (pinnedShelves.length === 0) return shelfTree
@@ -531,8 +537,15 @@ export function NotesLibrary({
               onZoomIn={() => setShelfZoom(zoom + 0.1)}
               onZoomOut={() => setShelfZoom(zoom - 0.1)}
               onZoomReset={() => setShelfZoom(1)}
+              levels={dimension === 'field' ? shelfLevels : undefined}
+              onLevelsChange={setShelfLevels}
             />
-            <ShelfBoard showEmpty={shelves.length === 0} empty={emptyNode}>
+            <ShelfBoard
+              showEmpty={shelves.length === 0}
+              empty={emptyNode}
+              wide
+              aside={shelfTree.length > 0 ? <ShelfToc entries={tocEntries} /> : undefined}
+            >
               {shelves.map((node) => (
                 <ShelfBranch
                   key={node.key}
@@ -548,6 +561,7 @@ export function NotesLibrary({
                   onContextMenu={(item, at) => setMenu({ item, at })}
                   onTogglePin={togglePin}
                   unit="篇"
+                  showFlag
                 />
               ))}
             </ShelfBoard>

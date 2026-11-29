@@ -12,12 +12,13 @@ import {
 import { useLibraryStore, selectFilteredPapers } from '@/stores/library'
 import { useUiStore } from '@/stores/ui'
 import { useSettingsStore } from '@/stores/settings'
-import { buildShelfTree, PAPER_DIMENSIONS, shelfTreeKeys, type ShelfDimension, type ShelfNode } from '@/lib/shelf'
+import { buildShelfTree, flattenShelfTree, limitShelfTreeDepth, PAPER_DIMENSIONS, shelfTreeKeys, type ShelfDimension, type ShelfNode } from '@/lib/shelf'
 import { itemFromNote, itemFromPaper, type ItemStatus, type LibraryItem } from '@/lib/library/item'
 import { recentlyViewed } from '@/lib/library/filter'
 import { useStandaloneNotesStore } from '@/stores/standalone'
 import { formatRelative } from '@/lib/format'
 import { ShelfBranch } from './ShelfRow'
+import { ShelfToc } from './ShelfToc'
 import { PaperPreview } from './PaperPreview'
 import { ShelfContextMenu } from './ShelfContextMenu'
 import { MetaDialog, StandaloneNoteDialog } from './PaperDialogs'
@@ -47,6 +48,8 @@ export function LibraryHome() {
   const setDimension = useUiStore((s) => s.setShelfDimension)
   const shelfZoom = useUiStore((s) => s.shelfZoom)
   const setShelfZoom = useUiStore((s) => s.setShelfZoom)
+  const shelfLevels = useUiStore((s) => s.shelfLevels)
+  const setShelfLevels = useUiStore((s) => s.setShelfLevels)
   const pinnedShelves = useUiStore((s) => s.pinnedShelves)
   const toggleShelfPin = useUiStore((s) => s.toggleShelfPin)
   const setMainView = useUiStore((s) => s.setMainView)
@@ -69,7 +72,10 @@ export function LibraryHome() {
   const items = useMemo(() => filtered.map((paper) => itemFromPaper(paper, 'paper')), [filtered])
   // 书架每层内部按当前排序键排，置顶只在所属层里靠前
   // 领域支持 `/` 多级路径，树渲染；其他维度一层扁平
-  const shelfTree = useMemo(() => buildShelfTree(items, dimension, sortBy), [items, dimension, sortBy])
+  const fullTree = useMemo(() => buildShelfTree(items, dimension, sortBy), [items, dimension, sortBy])
+  // 「显示层级」：默认只看顶层书架，想看更深再调（剪掉的是树的深度，不是书目）
+  const shelfTree = useMemo(() => limitShelfTreeDepth(fullTree, shelfLevels), [fullTree, shelfLevels])
+  const tocEntries = useMemo(() => flattenShelfTree(shelfTree), [shelfTree])
   // 用户置顶的层排在最前面（稳定排序：未置顶的保持原来的分架顺序）
   const shelves = useMemo(() => {
     if (pinnedShelves.length === 0) return shelfTree
@@ -215,6 +221,8 @@ export function LibraryHome() {
             collapsible={shelfTree.length > 0}
             allCollapsed={allCollapsed}
             onToggleAll={() => setCollapsed(allCollapsed ? [] : allShelfKeys)}
+            levels={dimension === 'field' ? shelfLevels : undefined}
+            onLevelsChange={setShelfLevels}
             zoom={shelfZoom}
             onZoomIn={() => setShelfZoom(shelfZoom + 0.1)}
             onZoomOut={() => setShelfZoom(shelfZoom - 0.1)}
@@ -223,6 +231,8 @@ export function LibraryHome() {
 
           <ShelfBoard
             showEmpty={shelves.length === 0}
+            wide
+            aside={shelfTree.length > 0 ? <ShelfToc entries={tocEntries} /> : undefined}
             empty={
               <div className="flex flex-col items-center justify-center gap-2 py-24 text-center">
                 <Grid2x2 className="size-6 text-ink-3/60" />
@@ -307,6 +317,7 @@ export function LibraryHome() {
                 onContextMenu={(item, at) => setMenu({ item, at })}
                 onTogglePin={(item) => void togglePin(item)}
                 unit="篇"
+                showFlag
               />
             ))}
           </ShelfBoard>

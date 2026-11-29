@@ -1,8 +1,8 @@
 import { ChevronDown, Pin, PinOff } from 'lucide-react'
 import type { LibraryItem } from '@/lib/library/item'
-import type { ShelfGroup, ShelfNode } from '@/lib/shelf'
+import type { ShelfGroup, ShelfNode, ShelfTone } from '@/lib/shelf'
 import { SpineCard } from './SpineCard'
-import { toneStyle } from './shelf-tones'
+import { spineGradient, toneStyle } from './shelf-tones'
 import { cn } from '@/lib/utils'
 
 interface ShelfRowProps {
@@ -25,6 +25,45 @@ interface ShelfRowProps {
   countOverride?: number
   /** 没有自己的条目（纯文件夹层）时藏掉书脊区 */
   showBooks?: boolean
+  /** 左侧空白挂分类旗帜（宽屏才显示，窄屏自动隐藏） */
+  showFlag?: boolean
+}
+
+/** 左侧空白处的分类旗帜：旗杆 + 色块旗面（写分类名与篇数） */
+function ShelfFlag({
+  label,
+  tone,
+  count,
+  unit,
+}: {
+  label: string
+  tone: ShelfTone
+  count: number
+  unit: string
+}) {
+  const style = toneStyle(tone)
+  return (
+    <div className="flex items-start gap-1.5 pt-0.5">
+      <div className="flex w-2 shrink-0 flex-col items-center" aria-hidden="true">
+        <div className="size-1.5 rounded-full bg-amber-500 shadow-[0_1px_1px_rgba(30,25,18,0.3)]" />
+        <div className="h-20 w-[2.5px] rounded-full bg-gradient-to-b from-amber-700 via-amber-600/90 to-amber-800/10" />
+      </div>
+      <div
+        className="mt-1.5 flex min-w-0 flex-1 flex-col gap-0.5 rounded-[3px] py-1.5 pl-2 pr-3 text-white shadow-[0_2px_4px_-2px_rgba(30,25,18,0.4)]"
+        style={{
+          background: spineGradient(style),
+          clipPath: 'polygon(0 0, 100% 0, calc(100% - 9px) 25%, calc(100% - 3px) 50%, calc(100% - 9px) 75%, 0 100%)',
+        }}
+      >
+        <span className="truncate text-[12.5px] font-medium leading-tight" title={label}>
+          {label}
+        </span>
+        <span className="text-[10px] tabular-nums opacity-80">
+          {count} {unit}
+        </span>
+      </div>
+    </div>
+  )
 }
 
 /** 一层书架：标题条（可折叠）+ 横向排列的书脊 + 一块「隔板」 */
@@ -43,75 +82,89 @@ export function ShelfRow({
   unit = '篇',
   countOverride,
   showBooks = true,
+  showFlag = false,
 }: ShelfRowProps) {
   const style = toneStyle(group.tone)
 
   return (
-    <section className="select-none">
-      <div className="group flex w-full items-center gap-2 rounded-md px-1 py-1 transition-colors hover:bg-surface-2/60">
-        <button
-          type="button"
-          onClick={() => onToggle(group.key)}
-          aria-expanded={!collapsed}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-        >
-          <ChevronDown
-            className={cn('size-3.5 shrink-0 text-ink-3 transition-transform', collapsed && '-rotate-90')}
-          />
-          <span className={cn('size-2 shrink-0 rounded-full', style.dot)} aria-hidden="true" />
-          <span className="text-[12px] font-medium text-ink">{group.label}</span>
-          <span className="text-[10.5px] tabular-nums text-ink-3">{countOverride ?? group.items.length} {unit}</span>
-          <span className="ml-auto text-[10px] text-ink-3 opacity-0 transition-opacity group-hover:opacity-100">
-            {collapsed ? '展开' : '收起'}
-          </span>
-        </button>
-        {onTogglePinShelf ? (
-          <button
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation()
-              onTogglePinShelf(group.key)
-            }}
-            title={pinned ? `取消置顶「${group.label}」` : `把「${group.label}」置顶`}
-            aria-label={pinned ? `取消置顶「${group.label}」` : `把「${group.label}」置顶`}
-            aria-pressed={pinned}
-            className={cn(
-              'shrink-0 rounded p-0.5 transition-opacity',
-              pinned
-                ? 'text-warn opacity-100'
-                : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 focus-visible:opacity-100',
-            )}
-          >
-            {pinned ? <Pin className="size-3 fill-current" strokeWidth={0} /> : <PinOff className="size-3" />}
-          </button>
-        ) : null}
-      </div>
-
-      {collapsed || !showBooks ? null : (
-        <div className="mt-1">
-          <div className="sb-scroll flex items-end gap-2 overflow-x-auto px-1 pb-1.5 pt-1">
-            {group.items.map((item) => (
-              <SpineCard
-                key={item.key}
-                item={item}
-                tone={group.tone}
-                selected={item.key === selectedKey}
-                zoom={zoom}
-                onOpen={onOpen}
-                onHover={onHover}
-                onContextMenu={onContextMenu}
-              onTogglePin={onTogglePin}
-              />
-            ))}
-            <div className="w-2 shrink-0" aria-hidden="true" />
-          </div>
-          {/* 隔板：一条逐渐淡出的木条，让书脊「站」在东西上 */}
-          <div
-            className="mx-1 h-[5px] rounded-b-[2px] bg-gradient-to-r from-line via-surface-3 to-line/40 shadow-[0_2px_2px_-1px_rgba(30,25,18,0.18)]"
-            aria-hidden="true"
+    <section id={`shelf-${group.key}`} className="flex select-none items-start gap-2">
+      {showFlag ? (
+        <div className="hidden w-[10rem] shrink-0 min-[1240px]:block">
+          <ShelfFlag
+            label={group.label}
+            tone={group.tone}
+            count={countOverride ?? group.items.length}
+            unit={unit}
           />
         </div>
-      )}
+      ) : null}
+
+      <div className="min-w-0 flex-1">
+        <div className="group flex w-full items-center gap-2 rounded-md px-1 py-1 transition-colors hover:bg-surface-2/60">
+          <button
+            type="button"
+            onClick={() => onToggle(group.key)}
+            aria-expanded={!collapsed}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          >
+            <ChevronDown
+              className={cn('size-3.5 shrink-0 text-ink-3 transition-transform', collapsed && '-rotate-90')}
+            />
+            <span className={cn('size-2 shrink-0 rounded-full', style.dot)} aria-hidden="true" />
+            <span className="text-[12px] font-medium text-ink">{group.label}</span>
+            <span className="text-[10.5px] tabular-nums text-ink-3">{countOverride ?? group.items.length} {unit}</span>
+            <span className="ml-auto text-[10px] text-ink-3 opacity-0 transition-opacity group-hover:opacity-100">
+              {collapsed ? '展开' : '收起'}
+            </span>
+          </button>
+          {onTogglePinShelf ? (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation()
+                onTogglePinShelf(group.key)
+              }}
+              title={pinned ? `取消置顶「${group.label}」` : `把「${group.label}」置顶`}
+              aria-label={pinned ? `取消置顶「${group.label}」` : `把「${group.label}」置顶`}
+              aria-pressed={pinned}
+              className={cn(
+                'shrink-0 rounded p-0.5 transition-opacity',
+                pinned
+                  ? 'text-warn opacity-100'
+                  : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 focus-visible:opacity-100',
+              )}
+            >
+              {pinned ? <Pin className="size-3 fill-current" strokeWidth={0} /> : <PinOff className="size-3" />}
+            </button>
+          ) : null}
+        </div>
+
+        {collapsed || !showBooks ? null : (
+          <div className="mt-1">
+            <div className="sb-scroll flex items-end gap-2 overflow-x-auto px-1 pb-1.5 pt-1">
+              {group.items.map((item) => (
+                <SpineCard
+                  key={item.key}
+                  item={item}
+                  tone={group.tone}
+                  selected={item.key === selectedKey}
+                  zoom={zoom}
+                  onOpen={onOpen}
+                  onHover={onHover}
+                  onContextMenu={onContextMenu}
+                  onTogglePin={onTogglePin}
+                />
+              ))}
+              <div className="w-2 shrink-0" aria-hidden="true" />
+            </div>
+            {/* 隔板：一条逐渐淡出的木条，让书脊「站」在东西上 */}
+            <div
+              className="mx-1 h-[5px] rounded-b-[2px] bg-gradient-to-r from-line via-surface-3 to-line/40 shadow-[0_2px_2px_-1px_rgba(30,25,18,0.18)]"
+              aria-hidden="true"
+            />
+          </div>
+        )}
+      </div>
     </section>
   )
 }
@@ -132,6 +185,8 @@ interface ShelfBranchProps {
   unit?: string
   /** 层级深度（0 = 顶层） */
   depth?: number
+  /** 左侧空白挂分类旗帜（宽屏才显示） */
+  showFlag?: boolean
 }
 
 /**
@@ -152,6 +207,7 @@ export function ShelfBranch({
   onTogglePin,
   unit = '篇',
   depth = 0,
+  showFlag = false,
 }: ShelfBranchProps) {
   const collapsed = collapsedKeys.includes(node.key)
   const hasChildren = node.children.length > 0
@@ -173,6 +229,7 @@ export function ShelfBranch({
         unit={unit}
         countOverride={node.total}
         showBooks={node.items.length > 0}
+        showFlag={showFlag}
       />
       {!collapsed && hasChildren ? (
         <div
@@ -198,6 +255,7 @@ export function ShelfBranch({
               onTogglePin={onTogglePin}
               unit={unit}
               depth={depth + 1}
+              showFlag={showFlag}
             />
           ))}
         </div>

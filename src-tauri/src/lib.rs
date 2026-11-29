@@ -348,12 +348,12 @@ fn proxy_url(addr: &str) -> String {
 
 /// 收集 WebView2 user data folder 的候选目录。
 ///
-/// 为什么不是「必须 ASCII」：这台机器上实测过，中文路径本身能正常启动
-/// （`F:\sb-中文测试\`、`F:\项目\中文测试\x\` 都跑起来了）；真正让 WebView2 报
-/// `HRESULT(0x800700AA) 请求的资源在使用中` 的，是数据目录被另一个进程占着、
-/// 或者程序所在目录的 ACL / 安全软件拦了 WebView2 的子进程。所以这里只做两件事：
+/// 2026-11-29 重新实测修正了结论：**exe 自身躺在含中文的路径里时，WebView2
+/// 创建浏览器进程池必定失败**（0x800700AA「资源在使用中」/ 0x8000FFFF 都是它的
+/// 表象，换数据目录也没用）；同一台机器把 exe 复制到纯英文路径就能启动。
+/// 解法见 `relocate_if_non_ascii`（自搬迁）。这里只负责数据目录本身：
 /// 1. 优先挑**纯 ASCII** 的目录（历史上出问题的组合基本都在非 ASCII 路径上，优先避开）；
-/// 2. 保留非 ASCII 的候选，**不再为了 ASCII 把它们全丢掉** —— 中文用户名用户的
+/// 2. 保留非 ASCII 的候选，**不为了 ASCII 把它们全丢掉** —— 中文用户名用户的
 ///    `%LOCALAPPDATA%` 就是中文的，丢掉它等于把唯一合理的落点也放弃了。
 ///
 /// 顺序：显式环境变量 → `%LOCALAPPDATA%` → `%ProgramData%` → 临时目录。
@@ -460,24 +460,32 @@ fn show_startup_error(detail: &str) {
     }
 
     let exe = std::env::current_exe().unwrap_or_default();
+    let exe_non_ascii = !exe.to_string_lossy().is_ascii();
     let log = startup_log_path()
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "（不可写）".to_string());
+    let ascii_hint = if exe_non_ascii {
+        "★ 检测到程序当前就从含中文的路径运行（这是实测会让 WebView2 必定失败的情形）：\
+         请把应用安装/移动到纯英文路径（如 D:\\Apps\\ScholarBox）再启动。\n\n"
+    } else {
+        ""
+    };
     let body = format!(
         "ScholarBox 启动失败：无法创建 WebView2 窗口。\n\n\
          程序路径：{}\n\n\
          已尝试的 WebView2 数据目录与错误：\n{}\n\n\
-         常见原因（按可能性排序）：\n\
+         {}常见原因（按可能性排序）：\n\
          1. 还有别的 ScholarBox 进程（或上次崩溃残留的 msedgewebview2.exe）占着数据目录 —— \
          在任务管理器里结束它们再启动；\n\
          2. 安全软件 / 公司 EDR 拦了 WebView2 创建子进程 —— 把程序目录和上面的数据目录加入白名单；\n\
          3. 程序所在目录或数据目录的权限异常（例如被加了 DENY 访问控制项）—— 安装包可以自选安装路径，\
-         换一个普通目录（如 D:\\Apps\\ScholarBox）再装一次。\n\n\
-         说明：路径里有中文本身不会导致启动失败（实测中文目录能正常启动）；\
-         如果你换过一次目录就好了，那多半是原目录的权限或安全策略不同。\n\n\
+         换一个普通目录再装一次。\n\n\
+         实测补充：程序 exe 所在路径含中文时 WebView2 会必定启动失败（数据目录是纯英文也没用）；\
+         新版已带自搬迁机制，会把 exe 复制到纯英文路径自动重启。\n\n\
          诊断日志：{}\n",
         exe.display(),
         detail.trim(),
+        ascii_hint,
         log,
     );
 
@@ -493,9 +501,108 @@ fn show_startup_error(detail: &str) {
     startup_log(&format!("启动失败：{detail}"));
 }
 
+/// 自搬迁引导（仅 Windows）。
+///
+/// 实测结论：**exe 自身躺在含中文的路径里时，WebView2 创建浏览器进程池必定失败**
+/// ——0x800700AA「资源在使用中」/ 0x8000FFFF「灾难性故障」都是它的表象，换数据目录
+/// 也没用（同一台机器、同一份数据目录，把 exe 复制到纯英文路径就能启动）。
+///
+/// 所以启动时先看自己：exe 路径含非 ASCII 字符就把最新版复制到 ProgramData 的
+/// 纯 ASCII 目录里再拉起来（子进程带 SCHOLARBOX_RELOCATED=1 防止无限递归）。
+/// 搬迁失败（权限 / 磁盘）就继续原路径启动，让错误对话框去解释。
+#[cfg(windows)]
+fn relocate_if_non_ascii() {
+    use std::path::PathBuf;
+
+    let exe = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(err) => {
+            startup_log(&format!("自搬迁：拿不到 exe 路径（{err}），跳过"));
+            return;
+        }
+    };
+    let exe_text = exe.to_string_lossy().to_string();
+    if exe_text.is_ascii() {
+        return;
+    }
+    if std::env::var_os("SCHOLARBOX_RELOCATED").is_some() {
+        startup_log("自搬迁：已是搬迁后的实例，不再递归");
+        return;
+    }
+
+    // 候选落点逐个试：LOCALAPPDATA 对当前用户必然可写（用户名是英文时它就是
+    // 纯 ASCII），ProgramData 对普通用户建新目录可能被拒。
+    let mut targets: Vec<PathBuf> = Vec::new();
+    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+        targets.push(PathBuf::from(base).join("ScholarBox").join("bin"));
+    }
+    if let Some(base) = std::env::var_os("ProgramData") {
+        targets.push(PathBuf::from(base).join("ScholarBox").join("bin"));
+    }
+    let mut target: Option<PathBuf> = None;
+    for dir in targets {
+        if !dir.to_string_lossy().is_ascii() {
+            continue;
+        }
+        match std::fs::create_dir_all(&dir) {
+            Ok(()) => {
+                target = Some(dir);
+                break;
+            }
+            Err(err) => startup_log(&format!("自搬迁：建目录失败 {}（{err}），换下一个候选", dir.display())),
+        }
+    }
+    let target_dir = match target {
+        Some(dir) => dir,
+        None => {
+            startup_log("自搬迁：找不到可写的纯 ASCII 落点目录，跳过");
+            return;
+        }
+    };
+    let target = target_dir.join(exe.file_name().unwrap_or_default());
+    // 内容没变就复用（mtime 一致时跳过复制，避免每次启动都写盘）
+    let needs_copy = match (std::fs::metadata(&exe), std::fs::metadata(&target)) {
+        (Ok(source_meta), Ok(target_meta)) => match (source_meta.modified(), target_meta.modified()) {
+            (Ok(source_mtime), Ok(target_mtime)) => source_mtime != target_mtime,
+            _ => true,
+        },
+        _ => true,
+    };
+    if needs_copy {
+        if let Err(err) = std::fs::copy(&exe, &target) {
+            // 目标 exe 可能正被上一次搬迁的实例占用 —— 占用时直接复用旧拷贝
+            if !target.exists() {
+                startup_log(&format!("自搬迁：复制失败 {} → {}（{err}），放弃搬迁", exe.display(), target.display()));
+                return;
+            }
+            startup_log(&format!("自搬迁：复制失败但旧拷贝存在（{err}），复用旧拷贝"));
+        }
+    }
+
+    startup_log(&format!(
+        "自搬迁：exe 在非 ASCII 路径（{}），从 {} 重新启动",
+        exe_text, target.display()
+    ));
+    let spawn = std::process::Command::new(&target)
+        .args(std::env::args_os().skip(1))
+        .env("SCHOLARBOX_RELOCATED", "1")
+        .spawn();
+    match spawn {
+        Ok(_) => {
+            startup_log("自搬迁：已拉起 ASCII 路径实例，当前进程退出");
+            std::process::exit(0);
+        }
+        Err(err) => {
+            startup_log(&format!("自搬迁：拉起失败（{err}），继续原路径启动"));
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     startup_log("===== 启动 =====");
+    #[cfg(windows)]
+    relocate_if_non_ascii();
 
     let mut builder = tauri::Builder::default()
         // Order matters only for the store files: `store` keeps settings.json,

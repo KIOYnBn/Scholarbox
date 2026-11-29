@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ShelfDimension } from '@/lib/shelf'
+import type { ShelfDimension, ShelfExpandLevels } from '@/lib/shelf'
 import { EMPTY_ITEM_FILTER, type ItemFilter, type ItemSort } from '@/lib/library/filter'
 
 export type SettingsSection = 'general' | 'appearance' | 'sync' | 'translation' | 'about'
@@ -46,6 +46,8 @@ interface UiState {
   noteReturnView: MainView
   /** 书架缩放（书脊卡片的比例，1 = 默认），文献书架与笔记书架共用 */
   shelfZoom: number
+  /** 书架树显示几层（1 = 只看顶层书架，all = 全部展开），两个书架共用 */
+  shelfLevels: ShelfExpandLevels
   /** 置顶的书架分组 key（分架维度名 + 组名），置顶的层排在最上面 */
   pinnedShelves: string[]
   shelfDimension: ShelfDimension
@@ -89,6 +91,7 @@ interface UiState {
   closeAttachments: () => void
   closeGraph: () => void
   setShelfZoom: (zoom: number) => void
+  setShelfLevels: (levels: ShelfExpandLevels) => void
   /** 置顶 / 取消置顶某个书架分组（置顶的层始终排在最上面） */
   toggleShelfPin: (key: string) => void
   setHomeMode: (mode: HomeMode) => void
@@ -130,6 +133,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   attachmentsOpen: false,
   noteReturnView: 'home',
   shelfZoom: 1,
+  shelfLevels: 1,
   pinnedShelves: [],
   shelfDimension: 'field',
   notesFilter: { ...EMPTY_ITEM_FILTER },
@@ -176,6 +180,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   closeAttachments: () => set({ attachmentsOpen: false }),
   setShelfZoom: (zoom) =>
     set({ shelfZoom: Math.min(SHELF_ZOOM_MAX, Math.max(SHELF_ZOOM_MIN, Math.round(zoom * 100) / 100)) }),
+  setShelfLevels: (levels) => set({ shelfLevels: levels }),
   toggleShelfPin: (key) =>
     set((state) => ({
       pinnedShelves: state.pinnedShelves.includes(key)

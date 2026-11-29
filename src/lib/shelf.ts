@@ -298,3 +298,38 @@ export function buildShelfTree(items: LibraryItem[], dimension: ShelfDimension, 
 export function shelfTreeKeys(nodes: ShelfNode[]): string[] {
   return nodes.flatMap((node) => [node.key, ...shelfTreeKeys(node.children)])
 }
+
+/** 书架树的显示层级：1 = 只看顶层书架，2/3 = 放开两/三层，all = 不限 */
+export type ShelfExpandLevels = 1 | 2 | 3 | 'all'
+
+/**
+ * 把书架树剪到指定深度：超出层级的子级从树里摘掉（该层的书目仍然保留）。
+ * 「子类型太多，查阅很难受」的解法 —— 默认只展示一级，想看更深再调。
+ * 剪掉的只是树的深度，条目、总数、排序都不受影响。
+ */
+export function limitShelfTreeDepth(nodes: ShelfNode[], levels: ShelfExpandLevels): ShelfNode[] {
+  if (levels === 'all') return nodes
+  const walk = (node: ShelfNode, depth: number): ShelfNode => {
+    // depth 从 0 起；levels=1 时 depth0 的子级就被剪掉，levels=2 时保留一层子级
+    if (depth + 1 >= levels) return { ...node, children: [] }
+    return { ...node, children: node.children.map((child) => walk(child, depth + 1)) }
+  }
+  return nodes.map((node) => walk(node, 0))
+}
+
+export interface ShelfTocEntry {
+  key: string
+  label: string
+  tone: ShelfTone
+  total: number
+  /** 0 = 顶层 */
+  depth: number
+}
+
+/** 树拍平成目录条目（先序），右侧目录导航用 */
+export function flattenShelfTree(nodes: ShelfNode[], depth = 0): ShelfTocEntry[] {
+  return nodes.flatMap((node) => [
+    { key: node.key, label: node.label, tone: node.tone, total: node.total, depth },
+    ...flattenShelfTree(node.children, depth + 1),
+  ])
+}

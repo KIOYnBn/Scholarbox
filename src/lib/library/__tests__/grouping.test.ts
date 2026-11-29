@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { NO_FIELD, groupByField, sortItems } from '@/lib/library/filter'
-import { UNCATEGORIZED, buildShelfTree, buildShelves, shelfTreeKeys } from '@/lib/shelf'
+import { UNCATEGORIZED, buildShelfTree, buildShelves, flattenShelfTree, limitShelfTreeDepth, shelfTreeKeys } from '@/lib/shelf'
 import { itemFromPaper } from '@/lib/library/item'
 import { normalizeMeta, type PaperMeta, type PaperRecord } from '@/lib/vault/schema'
 
@@ -177,5 +177,40 @@ describe('书架树：领域 `/` 多级路径', () => {
       (entry) => entry.field === '机器学习' || entry.field.startsWith('机器学习/'),
     )
     expect(matched.map((entry) => entry.title)).toEqual(['A', 'B', 'C'])
+  })
+
+  it('limitShelfTreeDepth：1 级剪掉全部子级，2 级保留一层，all 不剪', () => {
+    const tree = buildShelfTree(treeItems, 'field', 'recent')
+
+    // 1 级：顶层书架保留（书目还在），子级书架从树里摘掉
+    const one = limitShelfTreeDepth(tree, 1)
+    expect(one.find((node) => node.label === '机器学习')!.items.map((entry) => entry.title)).toEqual(['C'])
+    expect(one.every((node) => node.children.length === 0)).toBe(true)
+    // 层数不变，只是树变浅
+    expect(one).toHaveLength(tree.length)
+
+    // 2 级：顶层子级保留，孙级剪掉
+    const two = limitShelfTreeDepth(tree, 2)
+    const ml2 = two.find((node) => node.label === '机器学习')!
+    expect(ml2.children.map((child) => child.label)).toEqual(['Transformer'])
+    expect(ml2.children[0]!.children).toHaveLength(0)
+    expect(ml2.children[0]!.items.map((entry) => entry.title)).toEqual(['A'])
+
+    // all：原样返回
+    expect(limitShelfTreeDepth(tree, 'all')).toBe(tree)
+  })
+
+  it('flattenShelfTree：先序拍平，带层级深度', () => {
+    const entries = flattenShelfTree(buildShelfTree(treeItems, 'field', 'recent'))
+    const ml = entries.find((entry) => entry.label === '机器学习')!
+    expect(ml.depth).toBe(0)
+    const transformer = entries.find((entry) => entry.label === 'Transformer')!
+    expect(transformer.depth).toBe(1)
+    expect(transformer.key).toBe('机器学习/Transformer')
+    const long = entries.find((entry) => entry.label === '长上下文')!
+    expect(long.depth).toBe(2)
+    expect(long.total).toBe(1)
+    // 每个目录条目都能在树里找到（数量一致）
+    expect(entries).toHaveLength(shelfTreeKeys(buildShelfTree(treeItems, 'field', 'recent')).length)
   })
 })
