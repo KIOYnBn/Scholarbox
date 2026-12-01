@@ -68,6 +68,30 @@ npm run android:dev
 
 Android 打包前记得重新生成启动图标：`python scripts/make_icons.py`。
 
+### 应用内更新
+
+桌面端内置 Tauri updater：启动 6 秒后静默检查 + 设置 → 关于里手动「检查更新」。
+发现新版本时右下角弹横幅，确认后下载 NSIS 更新包（minisign 验签）、静默安装、
+一键重启到新版本。更新清单托管在 GitHub Releases：
+
+- 端点：`https://github.com/KIOYnBn/Scholarbox/releases/latest/download/latest.json`
+- 签名公钥在 `src-tauri/tauri.conf.json`；**私钥在 `src-tauri/keys/scholarbox.key`（已 gitignore，丢了就发不了新版）**
+
+### 发一个新版本
+
+```bash
+# 1. 改版本号（三处保持一致）：src-tauri/tauri.conf.json、src-tauri/Cargo.toml、package.json
+# 2. 签名构建（Windows，本机 MSVC 环境）
+cmd /c scripts\release.cmd
+# 3. 生成更新清单（读取 .sig 签名文件）
+node scripts/make-latest.mjs "本次更新说明"
+# 4. 在 GitHub 上建 tag v<版本> 的 Release，上传三个文件：
+#    *-setup.exe、*-setup.exe.sig、latest.json
+```
+
+已装了旧版的用户会在应用内收到更新提示；注意 updater 只能正向滚——
+**装进用户机器上的第一个版本必须自带更新功能**（0.1.0 之后首次集成的这一版起）。
+
 ## 目录结构
 
 ```

@@ -7,9 +7,13 @@ import {
   Palette,
   Settings2,
 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { getVersion } from '@tauri-apps/api/app'
+import { isDesktop } from '@/stores/vault'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
 import { SyncSection } from './SyncSection'
+import { UpdateSection } from '@/components/ui/UpdateBanner'
 import { Field, Select, TextInput } from '@/components/ui/Field'
 import { Segmented } from '@/components/ui/Field'
 import { useSettingsStore } from '@/stores/settings'
@@ -354,6 +358,14 @@ function TranslationSection() {
 }
 
 function AboutSection() {
+  const [version, setVersion] = useState('v0.1.0')
+  useEffect(() => {
+    if (!isDesktop()) return
+    void getVersion()
+      .then((value) => setVersion(`v${value}`))
+      .catch(() => undefined)
+  }, [])
+
   return (
     <div className="space-y-3 text-[11.5px] leading-relaxed text-ink-2">
       <div className="flex items-center gap-2.5">
@@ -362,7 +374,7 @@ function AboutSection() {
         </div>
         <div>
           <div className="text-[13px] font-semibold text-ink">ScholarBox</div>
-          <div className="text-[10.5px] text-ink-3">本地优先的文献阅读工作台 · v0.1.0</div>
+          <div className="text-[10.5px] text-ink-3">本地优先的文献阅读工作台 · {version}</div>
         </div>
       </div>
       <p>
@@ -383,6 +395,7 @@ function AboutSection() {
         <dt className="text-ink-3">数据位置</dt>
         <dd className="font-mono text-[10.5px]">由仓库注册表决定（appConfigDir/vaults.json）</dd>
       </dl>
+      <UpdateSection />
     </div>
   )
 }

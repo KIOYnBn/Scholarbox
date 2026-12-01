@@ -8,6 +8,7 @@ import { FullNoteView } from '@/components/notes/FullNoteView'
 import { VaultManagerDialog } from '@/components/vaults/VaultManagerDialog'
 import { SettingsDialog } from '@/components/settings/SettingsDialog'
 import { NewPaperDialog } from '@/components/library/NewPaperDialog'
+import { UpdateBanner } from '@/components/ui/UpdateBanner'
 import { useUiStore } from '@/stores/ui'
 import { useVaultBoot } from '@/hooks/useVaultBoot'
 import { useThemeEffect } from '@/hooks/useTheme'
@@ -42,6 +43,7 @@ export default function App() {
       <SettingsDialog />
       <NewPaperDialog />
       <VaultManagerDialog />
+      <UpdateBanner />
     </>
   )
 }

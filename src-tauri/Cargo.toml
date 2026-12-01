@@ -32,6 +32,11 @@ tauri-plugin-http = { version = "2", default-features = false, features = [
   "charset",
 ] }
 tauri-plugin-store = "2"
+# 应用内更新：启动/手动检查 GitHub Releases 上的 latest.json，
+# 下载 NSIS 更新包并用 minisign 公钥验签后安装。
+tauri-plugin-updater = "2"
+# 更新安装完成后重启应用
+tauri-plugin-process = "2"
 # 删除仓库文件夹时优先走系统回收站（Windows 回收站 / macOS 废纸篓）
 trash = "5"
 serde = { version = "1", features = ["derive"] }

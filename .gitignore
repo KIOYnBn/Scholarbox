@@ -44,3 +44,4 @@ pnpm-debug.log*
 .cargo/
 .rustup/
 rustup-init.exe
+scholarbox.key
