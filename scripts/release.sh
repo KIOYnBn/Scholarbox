@@ -6,15 +6,17 @@ set -e
 # 必须是 Windows 形式（F:/...）：这些值要传给原生 exe（node/cargo），
 # POSIX 形式（/f/...）会让子进程找不到路径
 ROOT="$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")"
-export CARGO_HOME="F:/cargo"   # 原 <repo>/.cargo，为避开中文/空格路径已迁出
-export RUSTUP_HOME="F:/rustup" # 同上
+export CARGO_HOME="$ROOT/.cargo"   # Rust 工具链在仓库内（曾迁到 F:/cargo 被误删，回迁）
+export RUSTUP_HOME="$ROOT/.rustup" # 同上
 export TEMP="$ROOT/.tmp/tmp"
 export TMP="$TEMP"
 VC="F:\\IDE\\vs studio\\VC\\Tools\\MSVC\\14.50.35717"
 SDK="C:\\Program Files (x86)\\Windows Kits\\10"
 export INCLUDE="$VC\\include;$SDK\\Include\\10.0.26100.0\\ucrt;$SDK\\Include\\10.0.26100.0\\shared;$SDK\\Include\\10.0.26100.0\\um;$SDK\\Include\\10.0.26100.0\\winrt;$SDK\\Include\\10.0.26100.0\\cppwinrt"
 export LIB="$VC\\lib\\x64;$SDK\\Lib\\10.0.26100.0\\ucrt\\x64;$SDK\\Lib\\10.0.26100.0\\um\\x64"
-export PATH="$VC\\bin\\HostX64\\x64;$SDK\\bin\\10.0.26100.0\\x64;F:\\项目\\AI AGENT\\文献阅读app开发\\.cargo\\bin:$PATH"
+# PATH 必须全部用 POSIX 形式（/f/...）：混入 Windows 形式（F:/...）会把 MSYS 的
+# 冒号分隔列表打碎，子进程（node→cargo）就找不到任何一条路径
+export PATH="/f/IDE/vs studio/VC/Tools/MSVC/14.50.35717/bin/HostX64/x64:/c/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64:$(cygpath -u "$ROOT")/.cargo/bin:$PATH"
 # updater 签名：私钥不入库（.gitignore），丢了就无法给老用户发新版
 export TAURI_SIGNING_PRIVATE_KEY="$ROOT/src-tauri/keys/scholarbox.key"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""

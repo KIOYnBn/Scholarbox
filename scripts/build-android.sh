@@ -11,12 +11,12 @@
 #   3. gradle 的临时目录/用户目录默认在系统盘（被沙箱拒写） → GRADLE_USER_HOME
 #      与 java.io.tmpdir 指到工作区内（gradle.properties 里用 \u 转义）
 #
-# 环境布局（都已就位，换机器需重装）：
-#   F:/android-jdk           JDK 17
-#   F:/android-sdk           Android SDK（platform-34/36、build-tools 34、cmdline-tools）
-#   F:/ndk/android-ndk-r27c  NDK（bin 里装了 *.exe clang 包装器）
-#   F:/cargo  F:/rustup      Rust 工具链（含 4 个 android target）
-#
+# 环境布局（2026-12-02 注意）：Rust 工具链已回迁仓库内（.rustup/.cargo，见 release.sh），
+# 但 JDK/Android SDK 原在 F:/android-jdk、F:/android-sdk —— 被误删，跑本脚本前需重装：
+#   JDK17 zip（华为镜像 openjdk）+ SDK 各包（腾讯镜像 platform-tools/build-tools 34/platform 34+36）
+#   解压到仓库 .android/jdk、.android/sdk，并把下面 JAVA_HOME/ANDROID_HOME 改过去。
+#   NDK r27c 仍在 F:/ndk/android-ndk-r27c（bin 里的 clang/lld 补丁件完好）。
+#   F:/cargo、F:/rustup、F:/android-sdk、F:/android-jdk、F:/atbin 已不存在。
 # 用法：bash scripts/build-android.sh [arm64|arm|x86|x86_64|universal]
 set -e
 ROOT="$(dirname "$0")/.."
@@ -35,19 +35,19 @@ JNI_ABI="$ABI"
 [ "$ABI" = "arm" ] && JNI_ABI="armeabi-v7a"
 [ "$ABI" = "x86_64" ] && JNI_ABI="x86_64"
 
-NDK="F:/ndk/android-ndk-r27c"
+NDK="F:/ndk/android-ndk-r27c"  # 幸存，完好
 NDKBIN="$NDK/toolchains/llvm/prebuilt/windows-x86_64/bin"
 export NODE_OPTIONS=""
-export JAVA_HOME="F:/android-jdk"
-export ANDROID_HOME="F:/android-sdk"
+export JAVA_HOME="$ROOT/.android/jdk"      # 需重装，见上
+export ANDROID_HOME="$ROOT/.android/sdk"     # 需重装，见上
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
-export CARGO_HOME="F:/cargo"
-export RUSTUP_HOME="F:/rustup"
+export CARGO_HOME="$ROOT/.cargo"
+export RUSTUP_HOME="$ROOT/.rustup"
 export GRADLE_USER_HOME="$ROOT/.tmp/gradle-home"
 export TEMP="$ROOT/.tmp/tmp"
 export TMP="$TEMP"
 mkdir -p "$TEMP"
-export PATH="/f/cargo/bin:/f/android-jdk/bin:$NDKBIN:$PATH"
+export PATH="$(cygpath -u "$ROOT")/.cargo/bin:/f/android-jdk/bin:$NDKBIN:$PATH"
 
 # 1) 前端 → dist → 安卓 assets
 cd "$ROOT"
