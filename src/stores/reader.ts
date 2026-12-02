@@ -2,11 +2,14 @@ import { create } from 'zustand'
 import { useLibraryStore } from './library'
 import { useSettingsStore } from './settings'
 import { MAX_ZOOM, MIN_ZOOM } from '@/lib/pdf-view/layout'
+import type { AnnotationColor } from '@/lib/vault/schema'
+import type { PenWidth } from '@/lib/vault/annotations'
 
 export type FitMode = 'fit-width' | 'fit-page' | 'custom'
 
-/** 'rect' = 框选模式：鼠标在页面上拖出一个矩形标注 */
-export type AnnotateMode = 'none' | 'rect'
+/** 'rect' = 框选模式：鼠标在页面上拖出一个矩形标注
+ *  'pen'  = 手写笔模式：手写笔/鼠标在页面上自由书写，一笔一条 ink 标注 */
+export type AnnotateMode = 'none' | 'rect' | 'pen'
 
 interface ReaderState {
   dir: string | null
@@ -25,6 +28,10 @@ interface ReaderState {
   editingAnnotation: { id: string; at: { x: number; y: number } } | null
   /** 框选截图模式：在 PDF 上拖出一个矩形存成 assets/ 里的 PNG */
   captureMode: boolean
+  /** 手写笔：颜色 / 线宽档位 / 橡皮擦子模式 */
+  penColor: AnnotationColor
+  penWidth: PenWidth
+  penEraser: boolean
 
   open: (dir: string) => void
   close: () => void
@@ -44,6 +51,9 @@ interface ReaderState {
   openAnnotationEditor: (id: string, at?: { x: number; y: number }) => void
   closeAnnotationEditor: () => void
   setCaptureMode: (value: boolean) => void
+  setPenColor: (color: AnnotationColor) => void
+  setPenWidth: (width: PenWidth) => void
+  setPenEraser: (value: boolean) => void
   recordProgress: (page: number, numPages: number) => void
 }
 
@@ -65,6 +75,9 @@ export const useReaderStore = create<ReaderState>()((set, get) => ({
   showAnnotations: true,
   editingAnnotation: null,
   captureMode: false,
+  penColor: 'yellow' as AnnotationColor,
+  penWidth: 'medium' as PenWidth,
+  penEraser: false,
 
   open(dir) {
     const paper = useLibraryStore.getState().papers.find((p) => p.dir === dir)
@@ -161,6 +174,18 @@ export const useReaderStore = create<ReaderState>()((set, get) => ({
 
   setCaptureMode(value) {
     set({ captureMode: value })
+  },
+
+  setPenColor(color) {
+    set({ penColor: color, penEraser: false })
+  },
+
+  setPenWidth(width) {
+    set({ penWidth: width })
+  },
+
+  setPenEraser(value) {
+    set({ penEraser: value })
   },
 
   recordProgress(page, numPages) {

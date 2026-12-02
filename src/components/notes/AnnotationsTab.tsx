@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ArrowRight, Download, Highlighter, SquareDashed, StickyNote, Strikethrough, Trash2, Underline } from 'lucide-react'
+import { ArrowRight, Download, Highlighter, SquareDashed, StickyNote, Strikethrough, Trash2, Underline, PenLine } from 'lucide-react'
 import { COLOR_HEX, annotationsToMarkdown } from '@/lib/vault/annotations'
 import type { Annotation, PaperRecord } from '@/lib/vault/schema'
 import { removeAnnotation } from '@/stores/annotations'
@@ -20,6 +20,7 @@ const KIND_META: Record<
   note: { label: '批注', Icon: StickyNote },
   strikethrough: { label: '删除线', Icon: Strikethrough },
   rect: { label: '框选', Icon: SquareDashed },
+  ink: { label: '手写', Icon: PenLine },
 }
 
 export function AnnotationsTab({ paper }: AnnotationsTabProps) {

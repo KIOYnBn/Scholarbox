@@ -24,6 +24,7 @@ const KIND_LABEL: Record<Annotation['kind'], string> = {
   rect: '框选',
   strikethrough: '删除线',
   note: '批注',
+  ink: '手写',
 }
 
 export function AnnotationEditor({

@@ -4,6 +4,8 @@ import type {
   AnnotationKind,
   AnnotationRect,
   AnnotationStyles,
+  InkPoint,
+  InkStroke,
   LineStyle,
   PaperMeta,
 } from './schema'
@@ -31,7 +33,7 @@ export const COLOR_HEX: Record<AnnotationColor, string> = {
   purple: '#b39ddb',
 }
 
-const KINDS: AnnotationKind[] = ['highlight', 'underline', 'strikethrough', 'note', 'rect']
+const KINDS: AnnotationKind[] = ['highlight', 'underline', 'strikethrough', 'note', 'rect', 'ink']
 /** 旧文件里写的是 `strike`，读盘时升级；`underline` 绝不能被误迁移 */
 const LEGACY_KINDS: Record<string, AnnotationKind> = { strike: 'strikethrough' }
 const COLORS = ANNOTATION_COLORS.map((c) => c.value)
@@ -72,19 +74,28 @@ export function normalizeAnnotations(raw: unknown): Annotation[] {
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue
     const src = item as Record<string, unknown>
+    const rawKind = String(src.kind || '')
+    const kind: AnnotationKind =
+      LEGACY_KINDS[rawKind] ?? (KINDS.includes(rawKind as AnnotationKind) ? (rawKind as AnnotationKind) : 'highlight')
+
+    // 手写笔迹：rects 只存外接框，几何在 strokes 里单独校验
+    let strokes: InkStroke[] | undefined
+    if (kind === 'ink') {
+      const parsed = normalizeInkStrokes(src.strokes)
+      if (!parsed) continue
+      strokes = parsed
+    }
+
     const rects = Array.isArray(src.rects)
       ? src.rects.map(normalizeRect).filter((r): r is AnnotationRect => Boolean(r))
       : []
     if (!rects.length) continue
     const page = Math.round(Number(src.page))
     if (!Number.isFinite(page) || page < 1) continue
-    const rawKind = String(src.kind || '')
-    const kind: AnnotationKind =
-      LEGACY_KINDS[rawKind] ?? (KINDS.includes(rawKind as AnnotationKind) ? (rawKind as AnnotationKind) : 'highlight')
     const color = COLORS.includes(src.color as AnnotationColor)
       ? (src.color as AnnotationColor)
       : 'yellow'
-    out.push({
+    const annotation: Annotation = {
       id: String(src.id || newAnnotationId()),
       kind,
       page,
@@ -93,9 +104,44 @@ export function normalizeAnnotations(raw: unknown): Annotation[] {
       text: typeof src.text === 'string' ? src.text.slice(0, 4000) : '',
       note: typeof src.note === 'string' ? src.note.slice(0, 2000) : '',
       createdAt: typeof src.createdAt === 'string' ? src.createdAt : new Date().toISOString(),
-    })
+    }
+    if (strokes) annotation.strokes = strokes
+    out.push(annotation)
   }
   return out
+}
+
+/** 手写笔迹读盘校验：点数下限、坐标夹紧、笔压夹紧、总量限幅（防手滑写爆 meta.json） */
+function normalizeInkStrokes(raw: unknown): InkStroke[] | null {
+  if (!Array.isArray(raw) || !raw.length) return null
+  const out: InkStroke[] = []
+  for (const item of raw.slice(0, 1)) {
+    if (!item || typeof item !== 'object') continue
+    const src = item as Record<string, unknown>
+    if (!Array.isArray(src.points)) continue
+    const points: InkPoint[] = []
+    for (const point of src.points.slice(0, 4096)) {
+      if (!point || typeof point !== 'object') continue
+      const p = point as Record<string, unknown>
+      const x = Number(p.x)
+      const y = Number(p.y)
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+      const pressure = Number(p.p)
+      points.push({
+        x: clamp01(x),
+        y: clamp01(y),
+        p: Number.isFinite(pressure) ? Math.min(1, Math.max(0, pressure)) : undefined,
+      })
+    }
+    if (points.length < 2) continue
+    const width = clampNum(src.width, 0.0008, 0.03, 0.0035)
+    out.push({
+      color: isHex(src.color) ? (src.color as string) : COLOR_HEX.yellow,
+      width,
+      points,
+    })
+  }
+  return out.length ? out : null
 }
 
 /** Converts browser selection rects into page-normalised rects (dedupes line overlap). */
@@ -146,6 +192,57 @@ export function annotationsForPage(annotations: Annotation[], page: number): Ann
   return annotations.filter((a) => a.page === page)
 }
 
+/* ------------------------------------------------------------------ *
+ * 手写笔（ink）几何辅助
+ *
+ * 笔迹以「页框归一化坐标」存储，与高亮共用坐标系：缩放、换设备不用重算。
+ * 渲染时用二次贝塞尔取相邻点中点做平滑，笔压只影响线宽的粗细渐变。
+ * ------------------------------------------------------------------ */
+
+/** 笔画线宽的三档预设（相对页宽） */
+export const PEN_WIDTHS = { thin: 0.0022, medium: 0.0038, thick: 0.0065 } as const
+export type PenWidth = keyof typeof PEN_WIDTHS
+
+/** 把一组采样点变成平滑的 SVG path。
+ *  x 用 0..1000 视图坐标；y 用 0..yUnits（= 1000 × 页高/页宽，保证横纵等比） */
+export function inkStrokeToPath(points: InkPoint[], yUnits = 1000): string {
+  if (points.length === 0) return ''
+  const scaled = points.map((p) => ({ x: p.x * 1000, y: p.y * yUnits }))
+  if (scaled.length === 1) {
+    const p = scaled[0]!
+    return `M ${p.x} ${p.y} L ${p.x} ${p.y}`
+  }
+  let d = `M ${scaled[0]!.x} ${scaled[0]!.y}`
+  for (let i = 1; i < scaled.length - 1; i += 1) {
+    const current = scaled[i]!
+    const next = scaled[i + 1]!
+    const midX = (current.x + next.x) / 2
+    const midY = (current.y + next.y) / 2
+    d += ` Q ${current.x} ${current.y} ${midX} ${midY}`
+  }
+  const last = scaled[scaled.length - 1]!
+  d += ` L ${last.x} ${last.y}`
+  return d
+}
+
+/** 笔迹外接框（归一化），用于命中测试与标注列表 */
+export function inkStrokeBounds(points: InkPoint[]): AnnotationRect | null {
+  if (!points.length) return null
+  let minX = 1
+  let minY = 1
+  let maxX = 0
+  let maxY = 0
+  for (const p of points) {
+    minX = Math.min(minX, p.x)
+    minY = Math.min(minY, p.y)
+    maxX = Math.max(maxX, p.x)
+    maxY = Math.max(maxY, p.y)
+  }
+  const x = clamp01(minX)
+  const y = clamp01(minY)
+  return { x, y, w: clamp01(maxX) - x, h: clamp01(maxY) - y }
+}
+
 export function annotationCount(meta: Pick<PaperMeta, 'annotations'>): number {
   return meta.annotations?.length ?? 0
 }
@@ -156,6 +253,7 @@ const KIND_LABEL: Record<AnnotationKind, string> = {
   strikethrough: '删除线',
   note: '批注',
   rect: '框选',
+  ink: '手写',
 }
 
 /**
@@ -285,7 +383,7 @@ export function resolveAnnotationStyle(
       paddingY: clampNum(override.paddingY, 0, 0.3, base.paddingY),
     }
   }
-  const kind = annotation.kind === 'rect' ? 'note' : annotation.kind
+  const kind = annotation.kind === 'rect' || annotation.kind === 'ink' ? 'note' : annotation.kind
   const base = styles[kind] ?? styles.underline
   return {
     kind,

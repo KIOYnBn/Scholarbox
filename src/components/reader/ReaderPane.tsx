@@ -10,6 +10,7 @@ import {
   Minus,
   PanelLeft,
   PanelRight,
+  PenLine,
   Plus,
   RotateCw,
   ScanLine,
@@ -168,6 +169,13 @@ export function ReaderPane() {
                 onClick={() => setAnnotateMode(annotateMode === 'rect' ? 'none' : 'rect')}
               >
                 <SquareDashed className="size-3.5" />
+              </IconButton>
+              <IconButton
+                label={annotateMode === 'pen' ? '退出手写笔' : '手写笔（手写批注，可圈内容）'}
+                active={annotateMode === 'pen'}
+                onClick={() => setAnnotateMode(annotateMode === 'pen' ? 'none' : 'pen')}
+              >
+                <PenLine className="size-3.5" />
               </IconButton>
               <IconButton
                 label={showAnnotations ? '隐藏标注' : '显示标注'}

@@ -8,8 +8,9 @@ export type PaperStatus = 'todo' | 'reading' | 'done' | 'archived'
 
 /* ── PDF 标注 ─────────────────────────────────────────────────────────── */
 
-/** 文本类标注 + 框选。`note` 指「只有批注、没有可见标记」的挂点。 */
-export type AnnotationKind = 'highlight' | 'underline' | 'strikethrough' | 'note' | 'rect'
+/** 文本类标注 + 框选。`note` 指「只有批注、没有可见标记」的挂点。
+ *  `ink` 是手写笔迹：一撇一划一条标注，几何存 `strokes`、外接框存 `rects[0]`。 */
+export type AnnotationKind = 'highlight' | 'underline' | 'strikethrough' | 'note' | 'rect' | 'ink'
 
 /** 旧文件里叫 `strike`，读取时迁移（见 normalizeAnnotations） */
 export type LegacyAnnotationKind = 'strike'
@@ -60,13 +61,27 @@ export interface AnnotationRect {
   h: number
 }
 
+/** 手写笔迹的单个采样点：页框归一化坐标 + 笔压（0..1，鼠标固定 0.5）。 */
+export interface InkPoint {
+  x: number
+  y: number
+  p?: number
+}
+
+/** 一笔：页框归一化坐标，线宽相对页宽（0.003 ≈ 800px 页面上的 2.4px）。 */
+export interface InkStroke {
+  color: string
+  width: number
+  points: InkPoint[]
+}
+
 export interface Annotation {
   id: string
   kind: AnnotationKind
   /** 1-based，和 PDF 页码一致 */
   page: number
   color: AnnotationColor
-  /** 一行文本一个矩形；框选只有一条 */
+  /** 一行文本一个矩形；框选只有一条；手写笔迹存外接框 */
   rects: AnnotationRect[]
   /** 选中的原文，框选时为空 */
   text: string
@@ -75,6 +90,8 @@ export interface Annotation {
   createdAt: string
   /** 单条覆盖：颜色 / 透明度 / 线宽 / 偏移 / 高亮 padding */
   style?: AnnotationStyleOverride
+  /** 手写笔迹（kind === 'ink' 时存在，只有一笔） */
+  strokes?: InkStroke[]
 }
 
 export interface PaperMeta {

@@ -1,7 +1,14 @@
 import { useCallback, useRef, useState } from 'react'
 import { MessageSquare } from 'lucide-react'
-import { consolidateRects, resolveAnnotationStyle } from '@/lib/vault/annotations'
-import type { Annotation, AnnotationRect, AnnotationStyles } from '@/lib/vault/schema'
+import {
+  COLOR_HEX,
+  consolidateRects,
+  inkStrokeToPath,
+  PEN_WIDTHS,
+  resolveAnnotationStyle,
+} from '@/lib/vault/annotations'
+import type { Annotation, AnnotationRect, AnnotationStyles, InkPoint } from '@/lib/vault/schema'
+import type { AnnotationColor } from '@/lib/vault/schema'
 import { cn } from '@/lib/utils'
 
 interface AnnotationMarksProps {
@@ -13,8 +20,17 @@ interface AnnotationMarksProps {
   styles: AnnotationStyles
   rectMode: boolean
   activeId: string | null
+  /** 手写笔模式：true 时页面捕获指针轨迹；eraser 子模式点击笔迹删除 */
+  penMode?: boolean
+  penEraser?: boolean
+  penColor?: AnnotationColor
+  penWidth?: keyof typeof PEN_WIDTHS
   onOpen: (annotation: Annotation, at: { x: number; y: number }) => void
   onCreateRect: (rect: AnnotationRect) => void
+  /** 一笔写完（交给上层入库） */
+  onCreateInk: (page: number, stroke: { color: AnnotationColor; width: number; points: InkPoint[] }) => void
+  /** 橡皮擦命中一条笔迹 */
+  onDeleteInk: (id: string) => void
 }
 
 /**
@@ -32,12 +48,22 @@ export function AnnotationMarks({
   styles,
   rectMode,
   activeId,
+  penMode = false,
+  penEraser = false,
+  penColor = 'yellow',
+  penWidth = 'medium',
   onOpen,
   onCreateRect,
+  onCreateInk,
+  onDeleteInk,
 }: AnnotationMarksProps) {
   const [draft, setDraft] = useState<AnnotationRect | null>(null)
   const startRef = useRef<{ x: number; y: number } | null>(null)
   const layerRef = useRef<HTMLDivElement>(null)
+
+  /* ── 手写笔：正在写的一笔（本地渲染，抬笔才入库） ─────────────────── */
+  const [inkDraft, setInkDraft] = useState<InkPoint[] | null>(null)
+  const inkingRef = useRef(false)
 
   const toNormalized = useCallback(
     (clientX: number, clientY: number) => {
@@ -50,6 +76,37 @@ export function AnnotationMarks({
       }
     },
     [],
+  )
+
+  /** 点到笔迹的距离（页宽归一化单位），用于橡皮擦命中测试 */
+  const distanceToInk = useCallback(
+    (point: { x: number; y: number }, annotation: Annotation): number => {
+      const stroke = annotation.strokes?.[0]
+      if (!stroke || stroke.points.length < 2) return Infinity
+      const thresholdScale = height / Math.max(width, 1)
+      const px = point.x
+      const py = point.y * thresholdScale
+      let best = Infinity
+      const pts = stroke.points
+      for (let i = 0; i < pts.length - 1; i += 1) {
+        const a = pts[i]!
+        const b = pts[i + 1]!
+        // 线段距离（归一化坐标下 y 需要先乘宽高比才是等距空间）
+        const ax = a.x
+        const ay = a.y * thresholdScale
+        const bx = b.x
+        const by = b.y * thresholdScale
+        const dx = bx - ax
+        const dy = by - ay
+        const lengthSq = dx * dx + dy * dy
+        const t = lengthSq === 0 ? 0 : Math.min(1, Math.max(0, ((px - ax) * dx + (py - ay) * dy) / lengthSq))
+        const cx = ax + t * dx - px
+        const cy = ay + t * dy - py
+        best = Math.min(best, Math.sqrt(cx * cx + cy * cy))
+      }
+      return best
+    },
+    [height, width],
   )
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -87,6 +144,76 @@ export function AnnotationMarks({
     // A click without a drag is not a rectangle.
     if (rect.w > 0.012 && rect.h > 0.008) onCreateRect(rect)
   }
+
+  /* ── 手写笔捕获 ─────────────────────────────────────────────────────── */
+  const onPenDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!penMode || event.button !== 0) return
+    // 触屏留给滚动/翻页：只有手写笔（pointerType 'pen'）和鼠标能画
+    if (event.pointerType === 'touch') return
+    if (penEraser) {
+      eraseAt(event.clientX, event.clientY)
+      event.currentTarget.setPointerCapture(event.pointerId)
+      return
+    }
+    const point = toNormalized(event.clientX, event.clientY)
+    inkingRef.current = true
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const pressure = event.pointerType === 'pen' ? Math.max(0.15, event.pressure || 0.5) : 0.5
+    setInkDraft([{ ...point, p: pressure }])
+  }
+
+  const onPenMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!penMode) return
+    if (penEraser) {
+      if (event.buttons > 0) eraseAt(event.clientX, event.clientY)
+      return
+    }
+    if (!inkingRef.current) return
+    const point = toNormalized(event.clientX, event.clientY)
+    setInkDraft((prev) => {
+      const last = prev?.[prev.length - 1]
+      // 太近的点丢掉：采样过密只会让 path 膨胀，视觉上没区别
+      if (last && Math.abs(last.x - point.x) < 0.0012 && Math.abs(last.y - point.y) < 0.0012) return prev
+      const pressure = event.pointerType === 'pen' ? Math.max(0.15, event.pressure || 0.5) : 0.5
+      return [...(prev ?? []), { ...point, p: pressure }]
+    })
+  }
+
+  const onPenUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!penMode) return
+    if (penEraser) {
+      event.currentTarget.releasePointerCapture?.(event.pointerId)
+      return
+    }
+    if (!inkingRef.current) return
+    inkingRef.current = false
+    event.currentTarget.releasePointerCapture?.(event.pointerId)
+    const points = inkDraft
+    setInkDraft(null)
+    if (!points || points.length < 2) return
+    onCreateInk(pageNumber, {
+      color: penColor,
+      width: PEN_WIDTHS[penWidth],
+      points,
+    })
+  }
+
+  const eraseAt = (clientX: number, clientY: number) => {
+    const point = toNormalized(clientX, clientY)
+    // 命中半径：10px 屏幕距离 + 一半线宽，转成归一化单位
+    for (const annotation of annotations) {
+      if (annotation.kind !== 'ink') continue
+      const stroke = annotation.strokes?.[0]
+      const threshold = 10 / Math.max(width, 1) + (stroke?.width ?? 0) / 2
+      if (distanceToInk(point, annotation) <= threshold) {
+        onDeleteInk(annotation.id)
+        return
+      }
+    }
+  }
+
+  const inkAnnotations = annotations.filter((a) => a.kind === 'ink')
+  const svgHeight = (1000 * height) / Math.max(width, 1)
 
   return (
     <>
@@ -146,6 +273,34 @@ export function AnnotationMarks({
         })}
       </div>
 
+      {/* 手写笔迹层：SVG 等比视图（x 0..1000，y 0..svgHeight），
+          笔迹画在文本层之上 —— 手写是「覆盖物」，不该被文字压住 */}
+      {inkAnnotations.length > 0 && (
+        <svg
+          className="pdf-annotation-layer pointer-events-none"
+          viewBox={`0 0 1000 ${svgHeight}`}
+          preserveAspectRatio="none"
+          aria-hidden
+        >
+          {inkAnnotations.map((annotation) => {
+            const stroke = annotation.strokes?.[0]
+            if (!stroke) return null
+            return (
+              <path
+                key={`${annotation.id}-ink`}
+                d={inkStrokeToPath(stroke.points, svgHeight)}
+                fill="none"
+                stroke={stroke.color || COLOR_HEX[annotation.color]}
+                strokeWidth={stroke.width * 1000}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={0.92}
+              />
+            )
+          })}
+        </svg>
+      )}
+
       {/* 框选：图形/空白区域的矩形批注，可以点开 */}
       <div className="pdf-annotation-layer" aria-hidden>
         {annotations.map((annotation) => {
@@ -174,9 +329,10 @@ export function AnnotationMarks({
         })}
       </div>
 
-      {/* 批注气泡单独一层，浮在文本层上面才点得到 */}
+      {/* 批注气泡单独一层，浮在文本层上面才点得到（手写笔迹不挂气泡） */}
       <div className="pointer-events-none absolute inset-0 z-[3]">
         {annotations.map((annotation) => {
+          if (annotation.kind === 'ink') return null
           const merged = consolidateRects(annotation.rects)
           const last = merged[merged.length - 1]
           if (!last) return null
@@ -226,6 +382,39 @@ export function AnnotationMarks({
                 height: `${draft.h * 100}%`,
               }}
             />
+          )}
+        </div>
+      )}
+
+      {/* 手写笔捕获层：盖在文本层上（z-4），写时禁掉划词；触屏留给滚动 */}
+      {penMode && (
+        <div
+          className={cn('absolute inset-0 z-[4]', penEraser ? 'cursor-cell' : 'cursor-crosshair')}
+          style={{ width, height, touchAction: 'pan-y' }}
+          onPointerDown={onPenDown}
+          onPointerMove={onPenMove}
+          onPointerUp={onPenUp}
+          onPointerCancel={() => {
+            inkingRef.current = false
+            setInkDraft(null)
+          }}
+        >
+          {inkDraft && inkDraft.length > 1 && (
+            <svg
+              className="pointer-events-none absolute inset-0"
+              viewBox={`0 0 1000 ${svgHeight}`}
+              preserveAspectRatio="none"
+            >
+              <path
+                d={inkStrokeToPath(inkDraft, svgHeight)}
+                fill="none"
+                stroke={COLOR_HEX[penColor]}
+                strokeWidth={PEN_WIDTHS[penWidth] * 1000}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={0.92}
+              />
+            </svg>
           )}
         </div>
       )}

@@ -32,7 +32,9 @@ import {
 } from '@/lib/pdf-view/layout'
 import { SelectionToolbar } from './SelectionToolbar'
 import { AnnotationEditor } from './AnnotationEditor'
+import { PenToolbar } from './PenToolbar'
 import { TranslationCard } from './TranslationCard'
+import { inkStrokeBounds } from '@/lib/vault/annotations'
 import { cn } from '@/lib/utils'
 
 /** How many page boxes we read before the first paint (the rest are estimated). */
@@ -61,6 +63,12 @@ export function PdfViewer({ paper, className }: PdfViewerProps) {
   const editor = useReaderStore((s) => s.editingAnnotation)
   const captureMode = useReaderStore((s) => s.captureMode)
   const setCaptureMode = useReaderStore((s) => s.setCaptureMode)
+  const penColor = useReaderStore((s) => s.penColor)
+  const penWidth = useReaderStore((s) => s.penWidth)
+  const penEraser = useReaderStore((s) => s.penEraser)
+  const setPenColor = useReaderStore((s) => s.setPenColor)
+  const setPenWidth = useReaderStore((s) => s.setPenWidth)
+  const setPenEraser = useReaderStore((s) => s.setPenEraser)
   const openAnnotationEditor = useReaderStore((s) => s.openAnnotationEditor)
   const closeAnnotationEditor = useReaderStore((s) => s.closeAnnotationEditor)
 
@@ -450,6 +458,45 @@ export function PdfViewer({ paper, className }: PdfViewerProps) {
     [openAnnotationEditor],
   )
 
+  /* ── 手写笔：一笔一条 ink 标注（外接框 + 笔迹点） ──────────────────── */
+  const createInk = useCallback(
+    (
+      page: number,
+      stroke: { color: Annotation['color']; width: number; points: { x: number; y: number; p?: number }[] },
+    ) => {
+      const bounds = inkStrokeBounds(stroke.points)
+      if (!bounds) return
+      const annotation: Annotation = {
+        id: newAnnotationId(),
+        kind: 'ink',
+        page,
+        color: stroke.color,
+        rects: [bounds],
+        text: '',
+        note: '',
+        createdAt: new Date().toISOString(),
+        strokes: [stroke],
+      }
+      addAnnotation(dir, annotation)
+    },
+    [dir],
+  )
+
+  /** 橡皮擦 / 撤销：删一条笔迹标注 */
+  const deleteInk = useCallback(
+    (id: string) => removeAnnotation(dir, id),
+    [dir],
+  )
+
+  const undoInk = useCallback(() => {
+    const page = useReaderStore.getState().currentPage
+    const pageAnnotations = (paper.meta.annotations ?? []).filter(
+      (a) => a.kind === 'ink' && a.page === page,
+    )
+    const last = pageAnnotations[pageAnnotations.length - 1]
+    if (last) removeAnnotation(dir, last.id)
+  }, [paper.meta.annotations, dir])
+
   const editorAnnotation = editor ? annotations.find((a) => a.id === editor.id) : null
 
   /* ── 框选截图 ──────────────────────────────────────────────────────── */
@@ -564,6 +611,18 @@ export function PdfViewer({ paper, className }: PdfViewerProps) {
     }
   }, [captureMode, setCaptureMode])
 
+  /* 手写笔模式：清掉划词选择，Esc 退出 */
+  useEffect(() => {
+    if (annotateMode !== 'pen') return
+    setSel(null)
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      useReaderStore.getState().setAnnotateMode('none')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [annotateMode])
+
   /* ── keyboard shortcuts for the selection toolbar ──────────────────── */
   useEffect(() => {
     if (!sel) return
@@ -647,10 +706,16 @@ export function PdfViewer({ paper, className }: PdfViewerProps) {
                   }
                   styles={paper.meta.styles}
                   rectMode={annotateMode === 'rect'}
+                  penMode={annotateMode === 'pen'}
+                  penEraser={penEraser}
+                  penColor={penColor}
+                  penWidth={penWidth}
                   activeId={editor?.id ?? null}
                   onMeasured={onPageMeasured}
                   onOpen={openAnnotation}
                   onCreateRect={createRect}
+                  onCreateInk={createInk}
+                  onDeleteInk={deleteInk}
                 />
               )
             })}
@@ -752,6 +817,23 @@ export function PdfViewer({ paper, className }: PdfViewerProps) {
         />
       )}
 
+      {annotateMode === 'pen' && paper.hasPdf && (
+        <PenToolbar
+          at={{ x: 0, y: 0 }}
+          color={penColor}
+          width={penWidth}
+          eraser={penEraser}
+          canUndo={(paper.meta.annotations ?? []).some(
+            (a) => a.kind === 'ink' && a.page === currentPage,
+          )}
+          onColor={setPenColor}
+          onWidth={setPenWidth}
+          onEraser={setPenEraser}
+          onUndo={undoInk}
+          onClose={() => useReaderStore.getState().setAnnotateMode('none')}
+        />
+      )}
+
       {translating && (
         <TranslationCard
           at={translating.at}
@@ -786,10 +868,19 @@ interface PdfPageViewProps {
   annotations: Annotation[]
   styles: AnnotationStyles
   rectMode: boolean
+  penMode?: boolean
+  penEraser?: boolean
+  penColor?: Annotation['color']
+  penWidth?: 'thin' | 'medium' | 'thick'
   activeId: string | null
   onMeasured: (pageNumber: number, size: PageSize) => void
   onOpen: (annotation: Annotation, at: { x: number; y: number }) => void
   onCreateRect: (rect: AnnotationRect) => void
+  onCreateInk: (
+    page: number,
+    stroke: { color: Annotation['color']; width: number; points: { x: number; y: number; p?: number }[] },
+  ) => void
+  onDeleteInk: (id: string) => void
 }
 
 function PdfPageView({
@@ -802,10 +893,16 @@ function PdfPageView({
   annotations,
   styles,
   rectMode,
+  penMode = false,
+  penEraser = false,
+  penColor = 'yellow',
+  penWidth = 'medium',
   activeId,
   onMeasured,
   onOpen,
   onCreateRect,
+  onCreateInk,
+  onDeleteInk,
 }: PdfPageViewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
@@ -906,9 +1003,15 @@ function PdfPageView({
           annotations={annotations}
           styles={styles}
           rectMode={rectMode}
+          penMode={penMode}
+          penEraser={penEraser}
+          penColor={penColor}
+          penWidth={penWidth}
           activeId={activeId}
           onOpen={onOpen}
           onCreateRect={onCreateRect}
+          onCreateInk={onCreateInk}
+          onDeleteInk={onDeleteInk}
         />
         <div ref={textRef} className="textLayer" />
         {!rendered && !renderFailed && <div className="absolute inset-0 animate-pulse bg-white/70" />}
