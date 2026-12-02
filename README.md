@@ -68,6 +68,25 @@ npm run android:dev
 
 Android 打包前记得重新生成启动图标：`python scripts/make_icons.py`。
 
+### 安卓 APK
+
+```bash
+bash scripts/build-android.sh arm64   # 产物：ScholarBox-<版本>-arm64.apk（已签名）
+```
+
+本机路径含中文 + 空格，Android 工具链在这个环境里有三处硬伤，脚本已逐个绕开
+（详见 `scripts/android/README.md`）：
+
+1. rustc 调 NDK 的 `.cmd` 链接器会经一次 cmd 解析，空格路径下引号断裂
+   → NDK 的 bin 里换成了同名 `.exe` 包装器；
+2. clang 写出的中间响应文件是 ANSI(GBK)、lld 按 UTF-8 读 → 中文路径乱码
+   → 不用 rustc 链 `.so`，cargo 只产静态库，再用 lld 在 ASCII 目录手工链 `.so`；
+3. gradle 的 `GRADLE_USER_HOME` / `java.io.tmpdir` 默认在系统盘被沙箱拒写
+   → 指到仓库内 `.tmp/`（`gradle.properties` 里用 `\u` 转义中文路径）。
+
+gradle 工程用 AGP 8.5.2 + Gradle 8.9 + compileSdk 36（build-tools 36 在这台机器
+下载不到，34 可用），签名 key 在 `.android/scholarbox.keystore`（不入库）。
+
 ### 应用内更新
 
 桌面端内置 Tauri updater：启动 6 秒后静默检查 + 设置 → 关于里手动「检查更新」。

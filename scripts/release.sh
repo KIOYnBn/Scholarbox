@@ -6,8 +6,8 @@ set -e
 # 必须是 Windows 形式（F:/...）：这些值要传给原生 exe（node/cargo），
 # POSIX 形式（/f/...）会让子进程找不到路径
 ROOT="$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")"
-export CARGO_HOME="$ROOT/.cargo"
-export RUSTUP_HOME="$ROOT/.rustup"
+export CARGO_HOME="F:/cargo"   # 原 <repo>/.cargo，为避开中文/空格路径已迁出
+export RUSTUP_HOME="F:/rustup" # 同上
 export TEMP="$ROOT/.tmp/tmp"
 export TMP="$TEMP"
 VC="F:\\IDE\\vs studio\\VC\\Tools\\MSVC\\14.50.35717"
