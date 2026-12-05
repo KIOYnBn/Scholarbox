@@ -6,6 +6,7 @@ import { VaultRepository } from '@/lib/vault/repository'
 import type { VaultEntry } from '@/lib/vault/registry'
 import { appConfigBaseDir } from '@/lib/vault/path-check'
 import { isContentUri, resolveRootPath } from '@/lib/vault/paths'
+import { clearAssetCache } from '@/lib/asset-url'
 
 export type VaultStatus = 'idle' | 'opening' | 'ready' | 'error'
 
@@ -62,6 +63,9 @@ export const useVaultStore = create<VaultState>()((set) => ({
   notice: null,
 
   async openEntry(entry) {
+    // 切换仓库前必须丢掉上一库的 blob URL：浏览器模式的缓存是进程级的，
+    // 不清会串图（同名相对路径命中旧库）并且 blob 永不释放
+    clearAssetCache()
     set({ status: 'opening', error: null, notice: null })
     try {
       let fs: VaultFS
@@ -119,6 +123,7 @@ export const useVaultStore = create<VaultState>()((set) => ({
   },
 
   close() {
+    clearAssetCache()
     set({ fs: null, repo: null, status: 'idle', kind: null, entry: null })
   },
 

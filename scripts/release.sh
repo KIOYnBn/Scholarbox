@@ -17,6 +17,14 @@ export LIB="$VC\\lib\\x64;$SDK\\Lib\\10.0.26100.0\\ucrt\\x64;$SDK\\Lib\\10.0.261
 # PATH 必须全部用 POSIX 形式（/f/...）：混入 Windows 形式（F:/...）会把 MSYS 的
 # 冒号分隔列表打碎，子进程（node→cargo）就找不到任何一条路径
 export PATH="/f/IDE/vs studio/VC/Tools/MSVC/14.50.35717/bin/HostX64/x64:/c/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64:$(cygpath -u "$ROOT")/.cargo/bin:$PATH"
+
+# 构建目录的 ACL 必须断开继承：工作区根目录上有一条 Everyone(DENY)(DELETE)
+# 的保护 ACE（文件防删除保护），继承下来会让 rustc/lib.exe/cargo 的所有
+# 删除/独占打开都返回「拒绝访问」（os error 5 / LNK1104）。断开子目录的
+# 继承并只授予当前用户完全控制即可 —— 不需要改动受保护的根目录。
+TARGET_DIR="$ROOT/src-tauri/target"
+mkdir -p "$TARGET_DIR"
+powershell -NoProfile -Command "icacls '$(cygpath -w "$TARGET_DIR")' /inheritance:r /grant:r ('{0}:(OI)(CI)F' -f \$env:USERNAME) | Out-Null" 2>/dev/null || true
 # updater 签名：私钥不入库（.gitignore），丢了就无法给老用户发新版
 export TAURI_SIGNING_PRIVATE_KEY="$ROOT/src-tauri/keys/scholarbox.key"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""

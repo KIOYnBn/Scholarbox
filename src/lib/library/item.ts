@@ -174,7 +174,7 @@ export function headOfMarkdown(text: string, limit = 120): string {
   const cleaned = text
     .replace(/^---[\s\S]*?\n---\n?/, '')
     .replace(/^#\s+.*$/m, '')
-    .replace(/[#>*`_\[\]()!-]/g, ' ')
+    .replace(/[#>*`_[\]()!-]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   return cleaned.slice(0, limit)

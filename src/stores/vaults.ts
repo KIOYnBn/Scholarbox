@@ -34,7 +34,8 @@ import { useSettingsStore } from './settings'
 import { useVaultStore } from './vault'
 import { useLibraryStore } from './library'
 import { useStandaloneNotesStore } from './standalone'
-import { useReaderStore } from './reader'
+import { flushProgress, useReaderStore } from './reader'
+import { flushAnnotations } from './annotations'
 import { useUiStore } from './ui'
 
 
@@ -80,6 +81,8 @@ interface VaultsState {
 
 /** 切换/改路径后必须丢掉上一个仓库的 Git 状态，否则历史与远端会串仓 */
 async function resetSyncState() {
+  // sync.ts 静态依赖本文件，这里必须保持动态导入来断开循环（构建器会提示
+  // 「动态导入同时被静态引用」，属预期）
   const { useSyncStore } = await import('./sync')
   useSyncStore.setState({
     connected: false,
@@ -289,7 +292,9 @@ export const useVaultsStore = create<VaultsState>()((set, get) => ({
     try {
       // 改路径前先把当前仓库的未提交改动落盘，否则历史会和文件对不上
       if (isActive) {
-        const { useSyncStore } = await import('./sync')
+        // sync.ts 静态依赖本文件，这里必须保持动态导入来断开循环（构建器会提示
+  // 「动态导入同时被静态引用」，属预期）
+  const { useSyncStore } = await import('./sync')
         const sync = useSyncStore.getState()
         const dirty = sync.changes.added + sync.changes.modified + sync.changes.deleted
         if (sync.connected && dirty > 0) {
@@ -365,8 +370,6 @@ export const useVaultsStore = create<VaultsState>()((set, get) => ({
       if (wasActive) {
         const dir = useLibraryStore.getState().selectedDir
         if (dir) {
-          const { flushProgress } = await import('./reader')
-          const { flushAnnotations } = await import('./annotations')
           try {
             flushProgress(dir)
             await flushAnnotations(dir)
@@ -377,7 +380,9 @@ export const useVaultsStore = create<VaultsState>()((set, get) => ({
       }
 
       // ── 2. 停掉自动提交：把 sync 的 busy 位占住，60s 定时器下一次就会短路 ──
-      const { useSyncStore } = await import('./sync')
+      // sync.ts 静态依赖本文件，这里必须保持动态导入来断开循环（构建器会提示
+  // 「动态导入同时被静态引用」，属预期）
+  const { useSyncStore } = await import('./sync')
       useSyncStore.setState({ busy: 'commit' })
 
       // ── 3. 要删文件夹时先算路径与护栏，再决定要不要动注册表 ──
@@ -434,7 +439,9 @@ export const useVaultsStore = create<VaultsState>()((set, get) => ({
       set({ busy: false, error: hint ? `${message} —— ${hint}` : message })
       return false
     } finally {
-      const { useSyncStore } = await import('./sync')
+      // sync.ts 静态依赖本文件，这里必须保持动态导入来断开循环（构建器会提示
+  // 「动态导入同时被静态引用」，属预期）
+  const { useSyncStore } = await import('./sync')
       if (useSyncStore.getState().busy === 'commit' && !useSyncStore.getState().error) {
         useSyncStore.setState({ busy: null })
       }
@@ -451,7 +458,9 @@ export const useVaultsStore = create<VaultsState>()((set, get) => ({
     set({ busy: true, error: null })
     try {
       // 1. 有未提交改动先自动提交，避免切换时丢失「刚写的笔记」
-      const { useSyncStore } = await import('./sync')
+      // sync.ts 静态依赖本文件，这里必须保持动态导入来断开循环（构建器会提示
+  // 「动态导入同时被静态引用」，属预期）
+  const { useSyncStore } = await import('./sync')
       const sync = useSyncStore.getState()
       if (sync.connected) {
         await sync.refresh()

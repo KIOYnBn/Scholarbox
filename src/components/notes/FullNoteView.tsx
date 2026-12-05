@@ -46,17 +46,20 @@ export function FullNoteView() {
     else touchViewed(targetB.file)
   }, [targetB, markViewed, touchViewed])
 
-  if (!target) {
-    return <EmptyNoteState onBack={closeNote} />
-  }
-
-  const split = Boolean(targetB)
+  // Hooks 必须在任何 early-return 之前调用：放在 `if (!target)` 之后会随
+  // 「打开/关闭笔记」改变调用顺序，React 会直接报 hooks 顺序错误。
   const [paneText, setPaneText] = useState<{ A: string; B: string }>({ A: '', B: '' })
   const handleA = useRef<MarkdownEditorHandle | null>(null)
   const handleB = useRef<MarkdownEditorHandle | null>(null)
   // 大纲跳转（模式感知）：阅读模式滚动渲染视图，编辑模式 revealLine
   const jumpA = useRef<((line: number) => void) | null>(null)
   const jumpB = useRef<((line: number) => void) | null>(null)
+
+  if (!target) {
+    return <EmptyNoteState onBack={closeNote} />
+  }
+
+  const split = Boolean(targetB)
 
   return (
     <div className="flex h-full min-h-0">
@@ -193,7 +196,7 @@ function NotePane({
     if (!target.blockId) return
     const timer = setTimeout(() => paneHandle.current?.revealBlock(target.blockId!), 350)
     return () => clearTimeout(timer)
-  }, [target])
+  }, [target, paneHandle])
   const label = target.kind === 'paper' ? 'note.md' : `notes/${target.file}`
 
   const commitRename = async () => {

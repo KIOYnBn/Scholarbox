@@ -114,7 +114,7 @@ export function createGitFs(vault: VaultFS): GitFsClient {
       try {
         if (encoding === 'utf8' || encoding === 'utf-8') return await vault.readText(rel)
         return await vault.readBytes(rel)
-      } catch (err) {
+      } catch {
         throw gitFsError('ENOENT', rel, 'open')
       }
     },

@@ -24,7 +24,6 @@ const KIND_META: Record<
 }
 
 export function AnnotationsTab({ paper }: AnnotationsTabProps) {
-  const annotations = paper.meta.annotations ?? []
   const openAnnotationEditor = useReaderStore((s) => s.openAnnotationEditor)
   const requestScrollTo = useReaderStore((s) => s.requestScrollTo)
   const saveNote = useLibraryStore((s) => s.saveNote)
@@ -33,11 +32,11 @@ export function AnnotationsTab({ paper }: AnnotationsTabProps) {
 
   const sorted = useMemo(
     () =>
-      [...annotations].sort((a, b) => {
+      [...(paper.meta.annotations ?? [])].sort((a, b) => {
         if (a.page !== b.page) return a.page - b.page
         return (a.rects[0]?.y ?? 0) - (b.rects[0]?.y ?? 0)
       }),
-    [annotations],
+    [paper.meta.annotations],
   )
 
   /** 跳到批注在页内的确切位置（而非页顶），并打开编辑器 */

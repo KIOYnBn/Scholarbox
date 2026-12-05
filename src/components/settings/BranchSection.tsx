@@ -36,10 +36,12 @@ export function BranchSection() {
   const invalid = name.trim() ? branchNameError(name) : null
   const duplicate = Boolean(name.trim()) && branches.local.includes(name.trim())
 
-  // 切走工作区后把输入框清掉，避免误点第二次
+  // 切走工作区后把输入框清掉，避免误点第二次。
+  // 依赖取标量快照：直接写 branches.current 会被 hooks 规则判为无效依赖
+  const currentBranch = branches.current
   useEffect(() => {
     setName('')
-  }, [branches.current])
+  }, [currentBranch])
 
   const submit = async () => {
     if (!name.trim() || invalid || duplicate) return

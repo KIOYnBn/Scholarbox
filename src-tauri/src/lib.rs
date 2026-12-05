@@ -122,22 +122,27 @@ async fn git_http(
 ) -> Result<serde_json::Value, String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     let started = std::time::Instant::now();
-    let verb = reqwest::Method::from_bytes(method.to_uppercase().as_bytes()).map_err(|e| e.to_string())?;
+    let verb =
+        reqwest::Method::from_bytes(method.to_uppercase().as_bytes()).map_err(|e| e.to_string())?;
     let body = match body_b64 {
         Some(b64) => Some(STANDARD.decode(b64).map_err(|e| e.to_string())?),
         None => None,
     };
-    let host = url
-        .split('/')
-        .nth(2)
-        .unwrap_or(&url)
-        .to_string();
+    let host = url.split('/').nth(2).unwrap_or(&url).to_string();
 
     let mut attempts: Vec<String> = Vec::new();
     let mut response: Option<reqwest::Response> = None;
 
     if let Some(proxy) = proxy_for_git() {
-        match send_git(&git_client(true), verb.clone(), &url, &headers, body.as_deref()).await {
+        match send_git(
+            &git_client(true),
+            verb.clone(),
+            &url,
+            &headers,
+            body.as_deref(),
+        )
+        .await
+        {
             Ok(res) => response = Some(res),
             Err(err) => {
                 attempts.push(format!("经代理 {proxy} 失败：{err}"));
@@ -154,14 +159,23 @@ async fn git_http(
 
     let Some(res) = response else {
         let detail = attempts.join("；");
-        app_log("git", &format!("{host} 请求失败（{}ms）：{detail}", started.elapsed().as_millis()));
+        app_log(
+            "git",
+            &format!(
+                "{host} 请求失败（{}ms）：{detail}",
+                started.elapsed().as_millis()
+            ),
+        );
         return Err(detail);
     };
 
     let status = res.status().as_u16();
     let mut out_headers = serde_json::Map::new();
     for (k, v) in res.headers().iter() {
-        out_headers.insert(k.as_str().to_string(), serde_json::Value::String(v.to_str().unwrap_or("").to_string()));
+        out_headers.insert(
+            k.as_str().to_string(),
+            serde_json::Value::String(v.to_str().unwrap_or("").to_string()),
+        );
     }
     let bytes = res.bytes().await.map_err(|e| e.to_string())?;
     app_log(
@@ -267,7 +281,11 @@ fn proxy_for_git() -> Option<String> {
 /// 前端写日志（同步失败的报告、分支操作都落到这里）。
 #[tauri::command]
 fn log_append(scope: String, line: String) {
-    let scope = if scope == "sync" || scope == "startup" { scope } else { "sync".to_string() };
+    let scope = if scope == "sync" || scope == "startup" {
+        scope
+    } else {
+        "sync".to_string()
+    };
     app_log(&scope, &line);
 }
 
@@ -380,10 +398,18 @@ fn webview_data_candidates() -> Vec<std::path::PathBuf> {
         }
     }
     if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-        raw.push(std::path::PathBuf::from(base).join("ScholarBox").join("Webview2"));
+        raw.push(
+            std::path::PathBuf::from(base)
+                .join("ScholarBox")
+                .join("Webview2"),
+        );
     }
     if let Some(base) = std::env::var_os("ProgramData") {
-        raw.push(std::path::PathBuf::from(base).join("ScholarBox").join("Webview2"));
+        raw.push(
+            std::path::PathBuf::from(base)
+                .join("ScholarBox")
+                .join("Webview2"),
+        );
     }
     raw.push(std::env::temp_dir().join("ScholarBox-Webview2"));
 
@@ -403,7 +429,11 @@ fn webview_data_candidates() -> Vec<std::path::PathBuf> {
                 startup_log(&format!(
                     "WebView2 候选目录：{}（ASCII={}）",
                     dir.display(),
-                    if dir.to_string_lossy().is_ascii() { "是" } else { "否" }
+                    if dir.to_string_lossy().is_ascii() {
+                        "是"
+                    } else {
+                        "否"
+                    }
                 ));
                 usable.push(dir);
             }
@@ -428,7 +458,9 @@ fn startup_log(line: &str) {
 /// 超过 512 KiB 就滚成 `.1`，只保留一代 —— 排查问题够用，又不会无限长。
 fn app_log(scope: &str, line: &str) {
     eprintln!("[{scope}] {line}");
-    let Some(path) = log_file_path(scope) else { return };
+    let Some(path) = log_file_path(scope) else {
+        return;
+    };
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -438,7 +470,11 @@ fn app_log(scope: &str, line: &str) {
             let _ = std::fs::rename(&path, rolled);
         }
     }
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
         use std::io::Write;
         let _ = writeln!(file, "{line}");
     }
@@ -463,7 +499,7 @@ fn startup_log_path() -> Option<std::path::PathBuf> {
 fn show_startup_error(detail: &str) {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
 
     fn wide(s: &OsStr) -> Vec<u16> {
         s.encode_wide().chain(std::iter::once(0)).collect()
@@ -559,7 +595,10 @@ fn relocate_if_non_ascii() {
                 target = Some(dir);
                 break;
             }
-            Err(err) => startup_log(&format!("自搬迁：建目录失败 {}（{err}），换下一个候选", dir.display())),
+            Err(err) => startup_log(&format!(
+                "自搬迁：建目录失败 {}（{err}），换下一个候选",
+                dir.display()
+            )),
         }
     }
     let target_dir = match target {
@@ -572,26 +611,35 @@ fn relocate_if_non_ascii() {
     let target = target_dir.join(exe.file_name().unwrap_or_default());
     // 内容没变就复用（mtime 一致时跳过复制，避免每次启动都写盘）
     let needs_copy = match (std::fs::metadata(&exe), std::fs::metadata(&target)) {
-        (Ok(source_meta), Ok(target_meta)) => match (source_meta.modified(), target_meta.modified()) {
-            (Ok(source_mtime), Ok(target_mtime)) => source_mtime != target_mtime,
-            _ => true,
-        },
+        (Ok(source_meta), Ok(target_meta)) => {
+            match (source_meta.modified(), target_meta.modified()) {
+                (Ok(source_mtime), Ok(target_mtime)) => source_mtime != target_mtime,
+                _ => true,
+            }
+        }
         _ => true,
     };
     if needs_copy {
         if let Err(err) = std::fs::copy(&exe, &target) {
             // 目标 exe 可能正被上一次搬迁的实例占用 —— 占用时直接复用旧拷贝
             if !target.exists() {
-                startup_log(&format!("自搬迁：复制失败 {} → {}（{err}），放弃搬迁", exe.display(), target.display()));
+                startup_log(&format!(
+                    "自搬迁：复制失败 {} → {}（{err}），放弃搬迁",
+                    exe.display(),
+                    target.display()
+                ));
                 return;
             }
-            startup_log(&format!("自搬迁：复制失败但旧拷贝存在（{err}），复用旧拷贝"));
+            startup_log(&format!(
+                "自搬迁：复制失败但旧拷贝存在（{err}），复用旧拷贝"
+            ));
         }
     }
 
     startup_log(&format!(
         "自搬迁：exe 在非 ASCII 路径（{}），从 {} 重新启动",
-        exe_text, target.display()
+        exe_text,
+        target.display()
     ));
     let spawn = std::process::Command::new(&target)
         .args(std::env::args_os().skip(1))
@@ -690,7 +738,10 @@ pub fn run() {
 /// `--remote-debugging-port` 只能走这里：
 /// `SCHOLARBOX_WEBVIEW_ARGS="--remote-debugging-port=9222"`.
 #[cfg(windows)]
-fn create_main_window<R: Runtime, M: Manager<R>>(manager: &M, dir: &std::path::Path) -> Result<(), String> {
+fn create_main_window<R: Runtime, M: Manager<R>>(
+    manager: &M,
+    dir: &std::path::Path,
+) -> Result<(), String> {
     if let Some(existing) = manager.get_webview_window("main") {
         let _ = existing.destroy();
     }
@@ -702,7 +753,8 @@ fn create_main_window<R: Runtime, M: Manager<R>>(manager: &M, dir: &std::path::P
         .cloned()
         .ok_or_else(|| "tauri.conf.json 里缺少窗口配置".to_string())?;
     let extra = std::env::var("SCHOLARBOX_WEBVIEW_ARGS").unwrap_or_default();
-    let builder = tauri::WebviewWindowBuilder::from_config(manager, &cfg).map_err(|err| err.to_string())?;
+    let builder =
+        tauri::WebviewWindowBuilder::from_config(manager, &cfg).map_err(|err| err.to_string())?;
     let builder = if extra.trim().is_empty() {
         builder
     } else {

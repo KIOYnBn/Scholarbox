@@ -212,7 +212,7 @@ export function stringifyNote(data: FrontmatterData, body: string): string {
 }
 
 function quoteIfNeeded(value: string): string {
-  return /[,\[\]:"'#]/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value
+  return /[,[\]:"'#]/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value
 }
 
 /** 只改元信息，正文原样返回（旧版字段名在这里完成迁移） */

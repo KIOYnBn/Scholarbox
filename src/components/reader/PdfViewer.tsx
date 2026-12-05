@@ -649,7 +649,6 @@ export function PdfViewer({ paper, className }: PdfViewerProps) {
     el.scrollTo({ top: Math.max(0, target), behavior: 'smooth' })
     useReaderStore.getState().clearScrollTarget()
     // 依赖布局就绪即可；scrollTarget 变化是唯一触发源
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollTarget, doc, layout])
 
   /* ── keyboard shortcuts for the selection toolbar ──────────────────── */

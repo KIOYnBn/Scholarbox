@@ -243,6 +243,70 @@ export function inkStrokeBounds(points: InkPoint[]): AnnotationRect | null {
   return { x, y, w: clamp01(maxX) - x, h: clamp01(maxY) - y }
 }
 
+/** 笔压 → 线宽系数：0.5 是鼠标/无压感的基准，0→0.45 倍、1→1.55 倍 */
+export function inkPressureFactor(pressure: number | undefined): number {
+  const p = pressure === undefined || !Number.isFinite(pressure) ? 0.5 : Math.min(1, Math.max(0, pressure))
+  return 0.45 + p * 1.1
+}
+
+/**
+ * 变宽笔迹轮廓（用于 fill，而不是 stroke）。
+ *
+ * 笔压要真正体现在笔画上，就不能再用「一条固定 strokeWidth 的 path」：
+ * 这里沿中心线取每点的法向偏移，生成左右两条边组成的闭合多边形，
+ * 两端加半圆帽。返回 SVG path 的 d 属性；点数 < 2 返回 null（由调用方画圆点）。
+ *
+ * @param yUnits   y 方向视图单位（= 1000 × 页高/页宽，保证横纵等比）
+ * @param widthUnits 基准线宽（视图单位，= stroke.width × 1000）
+ */
+export function inkStrokeToOutline(
+  points: InkPoint[],
+  yUnits = 1000,
+  widthUnits = 3.5,
+): string | null {
+  if (points.length < 2) return null
+  const pts = points.map((p) => ({
+    x: p.x * 1000,
+    y: p.y * yUnits,
+    half: Math.max(0.6, (widthUnits * inkPressureFactor(p.p)) / 2),
+  }))
+
+  const left: { x: number; y: number }[] = []
+  const right: { x: number; y: number }[] = []
+  for (let i = 0; i < pts.length; i += 1) {
+    const prev = pts[Math.max(0, i - 1)]!
+    const next = pts[Math.min(pts.length - 1, i + 1)]!
+    const dx = next.x - prev.x
+    const dy = next.y - prev.y
+    const len = Math.hypot(dx, dy) || 1
+    // 法向（垂直于切线）
+    const nx = -dy / len
+    const ny = dx / len
+    const point = pts[i]!
+    left.push({ x: point.x + nx * point.half, y: point.y + ny * point.half })
+    right.push({ x: point.x - nx * point.half, y: point.y - ny * point.half })
+  }
+
+  const fmt = (n: number) => (Math.round(n * 100) / 100).toString()
+  const head = pts[0]!
+  const tail = pts[pts.length - 1]!
+  const startCap = `M ${fmt(left[0]!.x)} ${fmt(left[0]!.y)}`
+  const forward = left.slice(1).map((p) => `L ${fmt(p.x)} ${fmt(p.y)}`).join(' ')
+  const lastLeft = left[left.length - 1]!
+  const lastRight = right[right.length - 1]!
+  // 末端半圆帽：从左边界绕到右边界，半径取末点线宽
+  const endCap = `A ${fmt(tail.half)} ${fmt(tail.half)} 0 0 1 ${fmt(lastRight.x)} ${fmt(lastRight.y)}`
+  const backward = [...right]
+    .reverse()
+    .slice(1)
+    .map((p) => `L ${fmt(p.x)} ${fmt(p.y)}`)
+    .join(' ')
+  // 起端半圆帽：回到起点左边界
+  const tailCap = `A ${fmt(head.half)} ${fmt(head.half)} 0 0 1 ${fmt(left[0]!.x)} ${fmt(left[0]!.y)}`
+  void lastLeft
+  return `${startCap} ${forward} ${endCap} ${backward} ${tailCap} Z`
+}
+
 export function annotationCount(meta: Pick<PaperMeta, 'annotations'>): number {
   return meta.annotations?.length ?? 0
 }

@@ -48,6 +48,7 @@ export function stem(rel: string): string {
 /** Strip characters that are illegal in Windows filenames (vaults must stay portable). */
 export function sanitizeSegment(input: string, fallback = 'untitled'): string {
   const cleaned = input
+    // eslint-disable-next-line no-control-regex -- 同上：清掉不可见控制符
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()

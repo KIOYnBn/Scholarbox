@@ -5,6 +5,17 @@ import { TauriVaultFS } from '@/lib/fs/tauri'
 const cache = new Map<string, { url: string; bytes: Uint8Array }>()
 
 /**
+ * 缓存键必须带上「当前仓库」：浏览器模式下 blob URL 是进程级的，
+ * 只按相对路径做键会让 A 仓库的 assets/p1-1.png 被 B 仓库命中，
+ * 显示上一本文献的图。仓库标识取注册表 entry 的 id（切库时 id 一定不同）。
+ */
+function cacheKey(rel: string): string {
+  const entry = useVaultStore.getState().entry
+  const vault = entry ? `${entry.id}:${entry.rootPath}` : 'no-vault'
+  return `${vault}::${normalize(rel)}`
+}
+
+/**
  * Turns a vault-relative path (e.g. `papers/.../assets/figure-1.png`) into a URL
  * usable by <img src>. Desktop uses the asset protocol (streams from disk, no copy),
  * browser mode falls back to an object URL.
@@ -12,11 +23,11 @@ const cache = new Map<string, { url: string; bytes: Uint8Array }>()
 export function assetUrlFor(rel: string): string | null {
   const fs = useVaultStore.getState().fs
   if (!fs) return null
-  const key = normalize(rel)
+  const key = cacheKey(rel)
   const hit = cache.get(key)
   if (hit) return hit.url
   if (fs instanceof TauriVaultFS) {
-    const url = fs.assetUrl(key)
+    const url = fs.assetUrl(normalize(rel))
     cache.set(key, { url, bytes: new Uint8Array() })
     return url
   }
@@ -27,20 +38,21 @@ export function assetUrlFor(rel: string): string | null {
 export async function resolveAssetUrl(rel: string): Promise<string | null> {
   const fs = useVaultStore.getState().fs
   if (!fs) return null
-  const key = normalize(rel)
+  const relPath = normalize(rel)
 
-  if (fs instanceof TauriVaultFS) return fs.assetUrl(key)
+  if (fs instanceof TauriVaultFS) return fs.assetUrl(relPath)
 
+  const key = cacheKey(rel)
   const hit = cache.get(key)
   if (hit) return hit.url
 
   try {
-    const bytes = await fs.readBytes(key)
+    const bytes = await fs.readBytes(relPath)
     const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart]))
     cache.set(key, { url, bytes })
     return url
   } catch (err) {
-    console.warn('[assets] cannot resolve', key, err)
+    console.warn('[assets] cannot resolve', relPath, err)
     return null
   }
 }

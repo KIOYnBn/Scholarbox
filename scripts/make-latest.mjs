@@ -12,7 +12,12 @@ import { readFileSync, writeFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const ROOT = join(import.meta.dirname, '..')
-const NSIS_DIR = join(ROOT, 'src-tauri', 'target', 'release', 'bundle', 'nsis')
+// 与 release.sh 一致：构建目录可能被 CARGO_TARGET_DIR 指到仓库外（F:/Temp）。
+// Windows 下环境变量可能是反斜杠形式，统一成正斜杠再拼路径。
+const TARGET_DIR = process.env.CARGO_TARGET_DIR
+  ? process.env.CARGO_TARGET_DIR.replace(/\\/g, '/').replace(/\/+$/, '')
+  : join(ROOT, 'src-tauri', 'target')
+const NSIS_DIR = join(TARGET_DIR, 'release', 'bundle', 'nsis')
 
 const version = JSON.parse(readFileSync(join(ROOT, 'src-tauri', 'tauri.conf.json'), 'utf8')).version
 const notes = process.argv[2] ?? ''

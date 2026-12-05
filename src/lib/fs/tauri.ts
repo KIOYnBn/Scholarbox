@@ -146,7 +146,7 @@ export class TauriVaultFS implements VaultFS {
   async rename(from: string, to: string): Promise<void> {
     try {
       await tauriFs.rename(this.abs(from), this.abs(to))
-    } catch (err) {
+    } catch {
       throw new FsError(`重命名失败: ${from} -> ${to}`, 'io', from)
     }
   }

@@ -81,7 +81,6 @@ export function ReadingView({ markdown, paperDir, onOpenWiki, fontSize, lineHeig
         event.preventDefault()
         onOpenWiki?.(targets.get(anchor.getAttribute('href') ?? '') ?? path)
       }}
-      // eslint-disable-next-line react/no-danger
       dangerouslySetInnerHTML={{ __html: html }}
     />
   )

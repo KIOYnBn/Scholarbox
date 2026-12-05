@@ -292,6 +292,9 @@ export function GraphDialog() {
     node.kind === 'paper' ? '#0d9488' : node.kind === 'note' ? '#8b5cf6' : 'transparent'
 
   const positions = simRef.current
+  // positions 来自 simRef（可变引用）：graphKey 与 positions.length 是刻意的
+  // 哨兵，用来在仿真推进后强制重算；去掉会让布局停在上一次快照。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const posById = useMemo(() => new Map(positions.map((p) => [p.id, p])), [positions, graphKey, positions.length])
 
   return (

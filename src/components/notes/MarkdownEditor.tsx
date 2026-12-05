@@ -879,6 +879,8 @@ export function MarkdownEditor({
     }))
     if (!options.length) return null
     return { from: found.from, to: found.to, options }
+    // resolveEmbed 每次渲染都会重建，进依赖会让 wikilink 补全配置反复重装
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const extras = useRef({

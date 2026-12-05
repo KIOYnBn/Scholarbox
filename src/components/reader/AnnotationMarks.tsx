@@ -3,7 +3,8 @@ import { MessageSquare } from 'lucide-react'
 import {
   COLOR_HEX,
   consolidateRects,
-  inkStrokeToPath,
+  inkPressureFactor,
+  inkStrokeToOutline,
   PEN_WIDTHS,
   resolveAnnotationStyle,
 } from '@/lib/vault/annotations'
@@ -66,6 +67,7 @@ export function AnnotationMarks({
 
   /* ── 手写笔：正在写的一笔（本地渲染，抬笔才入库） ─────────────────── */
   const [inkDraft, setInkDraft] = useState<InkPoint[] | null>(null)
+  const inkPointsRef = useRef<InkPoint[]>([])
   const inkingRef = useRef(false)
 
   const toNormalized = useCallback(
@@ -162,7 +164,8 @@ export function AnnotationMarks({
     inkingRef.current = true
     event.currentTarget.setPointerCapture(event.pointerId)
     const pressure = event.pointerType === 'pen' ? Math.max(0.15, event.pressure || 0.5) : 0.5
-    setInkDraft([{ ...point, p: pressure }])
+    inkPointsRef.current = [{ ...point, p: pressure }]
+    setInkDraft(inkPointsRef.current)
   }
 
   const onPenMove = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -173,13 +176,13 @@ export function AnnotationMarks({
     }
     if (!inkingRef.current) return
     const point = toNormalized(event.clientX, event.clientY)
-    setInkDraft((prev) => {
-      const last = prev?.[prev.length - 1]
-      // 太近的点丢掉：采样过密只会让 path 膨胀，视觉上没区别
-      if (last && Math.abs(last.x - point.x) < 0.0012 && Math.abs(last.y - point.y) < 0.0012) return prev
-      const pressure = event.pointerType === 'pen' ? Math.max(0.15, event.pressure || 0.5) : 0.5
-      return [...(prev ?? []), { ...point, p: pressure }]
-    })
+    const points = inkPointsRef.current
+    const last = points[points.length - 1]
+    // 太近的点丢掉：采样过密只会让 path 膨胀，视觉上没区别
+    if (last && Math.abs(last.x - point.x) < 0.0012 && Math.abs(last.y - point.y) < 0.0012) return
+    const pressure = event.pointerType === 'pen' ? Math.max(0.15, event.pressure || 0.5) : 0.5
+    inkPointsRef.current = [...points, { ...point, p: pressure }]
+    setInkDraft(inkPointsRef.current)
   }
 
   const onPenUp = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -191,7 +194,8 @@ export function AnnotationMarks({
     if (!inkingRef.current) return
     inkingRef.current = false
     event.currentTarget.releasePointerCapture?.(event.pointerId)
-    const points = inkDraft
+    const points = inkPointsRef.current
+    inkPointsRef.current = []
     setInkDraft(null)
     if (!points || points.length < 2) return
     onCreateInk(pageNumber, {
@@ -308,31 +312,51 @@ export function AnnotationMarks({
           {inkAnnotations.map((annotation) => {
             const stroke = annotation.strokes?.[0]
             if (!stroke) return null
+            const color = stroke.color || COLOR_HEX[annotation.color]
+            const openAt = (event: React.MouseEvent<SVGElement>) => {
+              event.stopPropagation()
+              const bbox = annotation.rects[0]
+              // circle / path 都能取到所属 <svg>，用它的盒子换算页内坐标
+              const svg = (event.currentTarget as SVGElement).ownerSVGElement
+              if (!svg) return
+              const box = svg.getBoundingClientRect()
+              onOpen(annotation, {
+                x: box.left + (bbox ? (bbox.x + bbox.w / 2) * box.width : box.width / 2),
+                y: box.top + (bbox ? bbox.y * box.height : 0),
+              })
+            }
+            const interactive = {
+              className: cn(reviewMode && 'cursor-pointer'),
+              style: { pointerEvents: reviewMode ? ('visiblePainted' as const) : ('none' as const) },
+              onClick: reviewMode ? openAt : undefined,
+            }
+            // 笔压参与宽度：fill 变宽轮廓；单点退化成圆点
+            const outline = inkStrokeToOutline(stroke.points, svgHeight, stroke.width * 1000)
+            if (!outline) {
+              const only = stroke.points[0]
+              if (!only) return null
+              return (
+                <circle
+                  key={`${annotation.id}-ink`}
+                  cx={only.x * 1000}
+                  cy={only.y * svgHeight}
+                  r={Math.max(0.6, (stroke.width * 1000 * inkPressureFactor(only.p)) / 2)}
+                  fill={color}
+                  opacity={0.92}
+                  {...interactive}
+                />
+              )
+            }
             return (
               <path
                 key={`${annotation.id}-ink`}
-                d={inkStrokeToPath(stroke.points, svgHeight)}
-                fill="none"
-                stroke={stroke.color || COLOR_HEX[annotation.color]}
-                strokeWidth={stroke.width * 1000}
-                strokeLinecap="round"
+                d={outline}
+                fill={color}
+                stroke={color}
+                strokeWidth={0.6}
                 strokeLinejoin="round"
                 opacity={0.92}
-                className={cn(reviewMode && 'cursor-pointer')}
-                style={{ pointerEvents: reviewMode ? 'stroke' : 'none' }}
-                onClick={
-                  reviewMode
-                    ? (event) => {
-                        event.stopPropagation()
-                        const bbox = annotation.rects[0]
-                        const box = (event.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect()
-                        onOpen(annotation, {
-                          x: box.left + (bbox ? (bbox.x + bbox.w / 2) * box.width : box.width / 2),
-                          y: box.top + (bbox ? bbox.y * box.height : 0),
-                        })
-                      }
-                    : undefined
-                }
+                {...interactive}
               />
             )
           })}
@@ -434,6 +458,7 @@ export function AnnotationMarks({
           onPointerUp={onPenUp}
           onPointerCancel={() => {
             inkingRef.current = false
+            inkPointsRef.current = []
             setInkDraft(null)
           }}
         >
@@ -444,11 +469,12 @@ export function AnnotationMarks({
               preserveAspectRatio="none"
             >
               <path
-                d={inkStrokeToPath(inkDraft, svgHeight)}
-                fill="none"
+                d={
+                  inkStrokeToOutline(inkDraft, svgHeight, PEN_WIDTHS[penWidth] * 1000) ?? undefined
+                }
+                fill={COLOR_HEX[penColor]}
                 stroke={COLOR_HEX[penColor]}
-                strokeWidth={PEN_WIDTHS[penWidth] * 1000}
-                strokeLinecap="round"
+                strokeWidth={0.6}
                 strokeLinejoin="round"
                 opacity={0.92}
               />

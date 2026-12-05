@@ -30,6 +30,8 @@ interface ReaderState {
   captureMode: boolean
   /** 标注浏览模式：标注层抬到文本层上，点击任意标注可编辑/删除 */
   reviewMode: boolean
+  /** 进入浏览模式前的标注模式，退出时恢复（否则用户的框选/画笔被静默清掉） */
+  reviewPrevMode: AnnotateMode
   /** 精确滚动请求：带页内 y 比例（0..1），比 setPage 跳页顶更准 */
   scrollTarget: { page: number; yRatio: number } | null
   /** 手写笔：颜色 / 线宽档位 / 橡皮擦子模式 */
@@ -84,6 +86,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => ({
   editingAnnotation: null,
   captureMode: false,
   reviewMode: false,
+  reviewPrevMode: 'none',
   scrollTarget: null,
   penColor: 'yellow' as AnnotationColor,
   penWidth: 'medium' as PenWidth,
@@ -189,10 +192,12 @@ export const useReaderStore = create<ReaderState>()((set, get) => ({
   toggleReviewMode() {
     set((state) => {
       const next = !state.reviewMode
-      // 浏览模式与书写/框选互斥：点标记和画笔迹不能同时抢指针
+      // 浏览模式与书写/框选互斥：点标记和画笔迹不能同时抢指针。
+      // 进入时记住原模式，退出时还回去 —— 不能把用户的画笔/框选静默清掉。
       return {
         reviewMode: next,
-        annotateMode: next ? 'none' : state.annotateMode,
+        reviewPrevMode: next ? state.annotateMode : state.reviewPrevMode,
+        annotateMode: next ? 'none' : state.reviewPrevMode,
         editingAnnotation: next ? state.editingAnnotation : null,
       }
     })

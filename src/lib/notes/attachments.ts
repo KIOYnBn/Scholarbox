@@ -12,6 +12,7 @@ import type { VaultFS } from '@/lib/fs/types'
 export const ATTACHMENTS_DIR = 'attachments'
 
 /** Windows 禁用字符 + 路径分隔符 + 控制符，统一替换成下划线 */
+// eslint-disable-next-line no-control-regex -- 文件名清理：控制符正是要替换的目标
 const ILLEGAL = /[\\/:*?"<>|\u0000-\u001f]/g
 
 /** 清理文件名：去掉路径部分与非法字符，保证能安全落盘 */

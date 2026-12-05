@@ -1033,6 +1033,7 @@ export interface BranchInfo {
 }
 
 /** 分支名里不能出现的东西（git check-ref-format 的实用子集） */
+// eslint-disable-next-line no-control-regex -- 分支名要排除的就是控制字符本身
 const BRANCH_FORBIDDEN = /[\s~^:?*[\\\x00-\x1f]/
 
 export function branchNameError(name: string): string | null {
