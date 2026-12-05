@@ -8,6 +8,7 @@ import {
   FileQuestion,
   Maximize2,
   Minus,
+  MousePointerClick,
   PanelLeft,
   PanelRight,
   PenLine,
@@ -43,6 +44,8 @@ export function ReaderPane() {
   const setAnnotateMode = useReaderStore((s) => s.setAnnotateMode)
   const showAnnotations = useReaderStore((s) => s.showAnnotations)
   const toggleAnnotations = useReaderStore((s) => s.toggleAnnotations)
+  const reviewMode = useReaderStore((s) => s.reviewMode)
+  const toggleReviewMode = useReaderStore((s) => s.toggleReviewMode)
   const captureMode = useReaderStore((s) => s.captureMode)
   const setCaptureMode = useReaderStore((s) => s.setCaptureMode)
 
@@ -176,6 +179,13 @@ export function ReaderPane() {
                 onClick={() => setAnnotateMode(annotateMode === 'pen' ? 'none' : 'pen')}
               >
                 <PenLine className="size-3.5" />
+              </IconButton>
+              <IconButton
+                label={reviewMode ? '退出标注浏览（Esc）' : '标注浏览：点击页面上的任意标注编辑/删除'}
+                active={reviewMode}
+                onClick={() => toggleReviewMode()}
+              >
+                <MousePointerClick className="size-3.5" />
               </IconButton>
               <IconButton
                 label={showAnnotations ? '隐藏标注' : '显示标注'}

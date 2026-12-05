@@ -28,6 +28,10 @@ interface ReaderState {
   editingAnnotation: { id: string; at: { x: number; y: number } } | null
   /** 框选截图模式：在 PDF 上拖出一个矩形存成 assets/ 里的 PNG */
   captureMode: boolean
+  /** 标注浏览模式：标注层抬到文本层上，点击任意标注可编辑/删除 */
+  reviewMode: boolean
+  /** 精确滚动请求：带页内 y 比例（0..1），比 setPage 跳页顶更准 */
+  scrollTarget: { page: number; yRatio: number } | null
   /** 手写笔：颜色 / 线宽档位 / 橡皮擦子模式 */
   penColor: AnnotationColor
   penWidth: PenWidth
@@ -51,6 +55,10 @@ interface ReaderState {
   openAnnotationEditor: (id: string, at?: { x: number; y: number }) => void
   closeAnnotationEditor: () => void
   setCaptureMode: (value: boolean) => void
+  toggleReviewMode: () => void
+  /** 请求滚到某页的页内位置（yRatio 为页高比例）；由查看器消费后清除 */
+  requestScrollTo: (page: number, yRatio?: number) => void
+  clearScrollTarget: () => void
   setPenColor: (color: AnnotationColor) => void
   setPenWidth: (width: PenWidth) => void
   setPenEraser: (value: boolean) => void
@@ -75,6 +83,8 @@ export const useReaderStore = create<ReaderState>()((set, get) => ({
   showAnnotations: true,
   editingAnnotation: null,
   captureMode: false,
+  reviewMode: false,
+  scrollTarget: null,
   penColor: 'yellow' as AnnotationColor,
   penWidth: 'medium' as PenWidth,
   penEraser: false,
@@ -174,6 +184,26 @@ export const useReaderStore = create<ReaderState>()((set, get) => ({
 
   setCaptureMode(value) {
     set({ captureMode: value })
+  },
+
+  toggleReviewMode() {
+    set((state) => {
+      const next = !state.reviewMode
+      // 浏览模式与书写/框选互斥：点标记和画笔迹不能同时抢指针
+      return {
+        reviewMode: next,
+        annotateMode: next ? 'none' : state.annotateMode,
+        editingAnnotation: next ? state.editingAnnotation : null,
+      }
+    })
+  },
+
+  requestScrollTo(page, yRatio = 0) {
+    set({ scrollTarget: { page, yRatio } })
+  },
+
+  clearScrollTarget() {
+    set({ scrollTarget: null })
   },
 
   setPenColor(color) {

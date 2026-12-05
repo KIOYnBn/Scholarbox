@@ -19,6 +19,8 @@ interface AnnotationMarksProps {
   annotations: Annotation[]
   styles: AnnotationStyles
   rectMode: boolean
+  /** 标注浏览模式：高亮/线条/笔迹层抬到文本层上，点击打开编辑器（可删除） */
+  reviewMode?: boolean
   activeId: string | null
   /** 手写笔模式：true 时页面捕获指针轨迹；eraser 子模式点击笔迹删除 */
   penMode?: boolean
@@ -47,6 +49,7 @@ export function AnnotationMarks({
   annotations,
   styles,
   rectMode,
+  reviewMode = false,
   activeId,
   penMode = false,
   penEraser = false,
@@ -217,7 +220,8 @@ export function AnnotationMarks({
 
   return (
     <>
-      {/* 高亮层：纯 rgba 背景，不再用 multiply —— 叠色只会来自样式透明度本身 */}
+      {/* 高亮层：纯 rgba 背景，不再用 multiply —— 叠色只会来自样式透明度本身。
+          浏览模式下整层抬到文本层上，点击标注打开编辑器 */}
       <div ref={layerRef} className="pdf-annotation-layer pdf-highlight-layer" aria-hidden>
         {annotations.map((annotation) =>
           annotation.kind === 'highlight'
@@ -236,6 +240,15 @@ export function AnnotationMarks({
                       backgroundColor: style.color,
                       opacity: style.opacity,
                     }}
+                    onClick={
+                      reviewMode
+                        ? (event) => {
+                            event.stopPropagation()
+                            const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
+                            onOpen(annotation, { x: box.left + box.width / 2, y: box.top })
+                          }
+                        : undefined
+                    }
                   />
                 )
               })
@@ -267,6 +280,15 @@ export function AnnotationMarks({
                   backgroundColor: style.color,
                   opacity: style.opacity,
                 }}
+                onClick={
+                  reviewMode
+                    ? (event) => {
+                        event.stopPropagation()
+                        const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
+                        onOpen(annotation, { x: box.left + box.width / 2, y: box.top })
+                      }
+                    : undefined
+                }
               />
             )
           })
@@ -274,10 +296,11 @@ export function AnnotationMarks({
       </div>
 
       {/* 手写笔迹层：SVG 等比视图（x 0..1000，y 0..svgHeight），
-          笔迹画在文本层之上 —— 手写是「覆盖物」，不该被文字压住 */}
+          笔迹画在文本层之上 —— 手写是「覆盖物」，不该被文字压住。
+          浏览模式下笔迹可点击打开编辑器 */}
       {inkAnnotations.length > 0 && (
         <svg
-          className="pdf-annotation-layer pointer-events-none"
+          className={cn('pdf-annotation-layer pdf-ink-layer', !reviewMode && 'pointer-events-none')}
           viewBox={`0 0 1000 ${svgHeight}`}
           preserveAspectRatio="none"
           aria-hidden
@@ -295,6 +318,21 @@ export function AnnotationMarks({
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 opacity={0.92}
+                className={cn(reviewMode && 'cursor-pointer')}
+                style={{ pointerEvents: reviewMode ? 'stroke' : 'none' }}
+                onClick={
+                  reviewMode
+                    ? (event) => {
+                        event.stopPropagation()
+                        const bbox = annotation.rects[0]
+                        const box = (event.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect()
+                        onOpen(annotation, {
+                          x: box.left + (bbox ? (bbox.x + bbox.w / 2) * box.width : box.width / 2),
+                          y: box.top + (bbox ? bbox.y * box.height : 0),
+                        })
+                      }
+                    : undefined
+                }
               />
             )
           })}

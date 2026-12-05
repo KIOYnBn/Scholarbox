@@ -25,8 +25,8 @@ const KIND_META: Record<
 
 export function AnnotationsTab({ paper }: AnnotationsTabProps) {
   const annotations = paper.meta.annotations ?? []
-  const setPage = useReaderStore((s) => s.setPage)
   const openAnnotationEditor = useReaderStore((s) => s.openAnnotationEditor)
+  const requestScrollTo = useReaderStore((s) => s.requestScrollTo)
   const saveNote = useLibraryStore((s) => s.saveNote)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
@@ -39,6 +39,12 @@ export function AnnotationsTab({ paper }: AnnotationsTabProps) {
       }),
     [annotations],
   )
+
+  /** 跳到批注在页内的确切位置（而非页顶），并打开编辑器 */
+  const jumpTo = (annotation: Annotation) => {
+    requestScrollTo(annotation.page, annotation.rects[0]?.y ?? 0)
+    openAnnotationEditor(annotation.id)
+  }
 
   const exportToNote = async () => {
     if (!sorted.length || busy) return
@@ -103,9 +109,9 @@ export function AnnotationsTab({ paper }: AnnotationsTabProps) {
                   <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
                     <button
                       type="button"
-                      title="跳到这一页"
-                      aria-label="跳到这一页"
-                      onClick={() => setPage(annotation.page)}
+                      title="跳到这个位置"
+                      aria-label="跳到这个位置"
+                      onClick={() => jumpTo(annotation)}
                       className="flex size-5 items-center justify-center rounded text-ink-3 hover:bg-surface-3 hover:text-ink"
                     >
                       <ArrowRight className="size-3" />
@@ -124,17 +130,16 @@ export function AnnotationsTab({ paper }: AnnotationsTabProps) {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setPage(annotation.page)
-                    openAnnotationEditor(annotation.id)
-                  }}
+                  onClick={() => jumpTo(annotation)}
                   className="block w-full text-left"
-                  title="编辑这条标注"
+                  title="跳转并编辑这条标注"
                 >
                   {annotation.text.trim() ? (
                     <p className="line-clamp-2 font-serif text-[12px] leading-snug text-ink-2">
                       {annotation.text}
                     </p>
+                  ) : annotation.kind === 'ink' ? (
+                    <p className="text-[11.5px] text-ink-3">手写笔迹 · 点击查看与删除</p>
                   ) : (
                     <p className="text-[11.5px] text-ink-3">框选区域 · 点击编辑批注</p>
                   )}

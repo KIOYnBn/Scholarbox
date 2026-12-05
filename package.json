@@ -1,7 +1,7 @@
 {
   "name": "scholarbox",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "ScholarBox — local-first literature reader (Tauri 2 + React + PDF.js)",
   "scripts": {

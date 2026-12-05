@@ -60,6 +60,8 @@ export function PdfViewer({ paper, className }: PdfViewerProps) {
   const reloadToken = useReaderStore((s) => s.reloadToken)
   const annotateMode = useReaderStore((s) => s.annotateMode)
   const showAnnotations = useReaderStore((s) => s.showAnnotations)
+  const reviewMode = useReaderStore((s) => s.reviewMode)
+  const scrollTarget = useReaderStore((s) => s.scrollTarget)
   const editor = useReaderStore((s) => s.editingAnnotation)
   const captureMode = useReaderStore((s) => s.captureMode)
   const setCaptureMode = useReaderStore((s) => s.setCaptureMode)
@@ -372,7 +374,8 @@ export function PdfViewer({ paper, className }: PdfViewerProps) {
   /* ── selection → floating toolbar ──────────────────────────────────── */
   const handleMouseUp = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      if (annotateMode === 'rect') return
+      // 浏览模式下指针属于「点标注」：不弹划词工具条，避免打架
+      if (annotateMode === 'rect' || useReaderStore.getState().reviewMode) return
       const target = event.target as HTMLElement
       if (target.closest('button')) return
 
@@ -623,6 +626,32 @@ export function PdfViewer({ paper, className }: PdfViewerProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [annotateMode])
 
+  /* 标注浏览模式：Esc 退出 */
+  useEffect(() => {
+    if (!reviewMode) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      useReaderStore.getState().toggleReviewMode()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [reviewMode])
+
+  /* 精确滚动：跳到批注在页内的位置（而非页顶），滚完把目标清掉 */
+  useEffect(() => {
+    if (!scrollTarget || !doc || !layout.offsets.length) return
+    const el = scrollRef.current
+    if (!el) return
+    const index = Math.min(Math.max(1, scrollTarget.page), layout.offsets.length) - 1
+    const pageTop = layout.offsets[index] ?? 0
+    const pageHeight = layout.heights[index] ?? 0
+    const target = pageTop + scrollTarget.yRatio * pageHeight - el.clientHeight * 0.3
+    el.scrollTo({ top: Math.max(0, target), behavior: 'smooth' })
+    useReaderStore.getState().clearScrollTarget()
+    // 依赖布局就绪即可；scrollTarget 变化是唯一触发源
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrollTarget, doc, layout])
+
   /* ── keyboard shortcuts for the selection toolbar ──────────────────── */
   useEffect(() => {
     if (!sel) return
@@ -682,7 +711,7 @@ export function PdfViewer({ paper, className }: PdfViewerProps) {
         ref={scrollRef}
         onScroll={handleScroll}
         onMouseUp={handleMouseUp}
-        className="sb-scroll sb-paper-bg h-full overflow-auto"
+        className={cn('sb-scroll sb-paper-bg h-full overflow-auto', reviewMode && 'pdf-review-mode')}
         data-pdf-scroll
       >
         <div style={{ height: layout.total, position: 'relative' }}>
@@ -710,6 +739,7 @@ export function PdfViewer({ paper, className }: PdfViewerProps) {
                   penEraser={penEraser}
                   penColor={penColor}
                   penWidth={penWidth}
+                  reviewMode={reviewMode}
                   activeId={editor?.id ?? null}
                   onMeasured={onPageMeasured}
                   onOpen={openAnnotation}
@@ -872,6 +902,8 @@ interface PdfPageViewProps {
   penEraser?: boolean
   penColor?: Annotation['color']
   penWidth?: 'thin' | 'medium' | 'thick'
+  /** 标注浏览模式：高亮/线条层抬到文本层上，点击任意标注打开编辑 */
+  reviewMode?: boolean
   activeId: string | null
   onMeasured: (pageNumber: number, size: PageSize) => void
   onOpen: (annotation: Annotation, at: { x: number; y: number }) => void
@@ -897,6 +929,7 @@ function PdfPageView({
   penEraser = false,
   penColor = 'yellow',
   penWidth = 'medium',
+  reviewMode = false,
   activeId,
   onMeasured,
   onOpen,
@@ -1003,6 +1036,7 @@ function PdfPageView({
           annotations={annotations}
           styles={styles}
           rectMode={rectMode}
+          reviewMode={reviewMode}
           penMode={penMode}
           penEraser={penEraser}
           penColor={penColor}

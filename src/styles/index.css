@@ -319,6 +319,30 @@
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--sb-accent) 55%, transparent);
 }
 
+/* 手写笔迹层：SVG 覆盖层，画在文本层(z2)之上、批注气泡(z3)同层 */
+.pdf-ink-layer {
+  z-index: 3;
+}
+
+/* 标注浏览模式：整层抬到文本层之上，点击任意标注可打开编辑器（含删除）。
+   平时这些层压在文本层下面，是为了不挡划词/复制。 */
+.pdf-review-mode .pdf-highlight-layer,
+.pdf-review-mode .pdf-line-layer,
+.pdf-review-mode .pdf-ink-layer {
+  z-index: 4;
+}
+.pdf-review-mode .pdf-mark-highlight,
+.pdf-review-mode .pdf-mark-underline,
+.pdf-review-mode .pdf-mark-strikethrough {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.pdf-review-mode .pdf-mark-highlight:hover,
+.pdf-review-mode .pdf-mark-underline:hover,
+.pdf-review-mode .pdf-mark-strikethrough:hover {
+  filter: brightness(1.08);
+}
+
 /* 所见即所得编辑器（contenteditable 版 markdown 预览） */
 .md-live {
   caret-color: var(--sb-accent);
