@@ -379,7 +379,7 @@ function AboutSection() {
       </div>
       <p>
         Tauri 2 + React 19 + TypeScript + Tailwind 4 + PDF.js + Zustand + isomorphic-git。桌面端（Windows /
-        macOS / Linux）与 Android 平板共用一套界面，窄屏自动切换为抽屉式布局。
+        macOS / Linux）共用一套界面，窄屏自动切换为抽屉式布局。
       </p>
       <div className="rounded-lg border border-line bg-surface-2/50 p-2.5">
         <p className="mb-1 font-medium text-ink-2">设计原则</p>

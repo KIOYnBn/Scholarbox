@@ -89,18 +89,8 @@ fn trash_path(path: String) -> Result<(), String> {
     if target.parent().is_none() {
         return Err("refuse: 目标是根目录".to_string());
     }
-    #[cfg(target_os = "android")]
-    {
-        // trash crate 不支持 Android 且没有回收站可用：
-        // 返回 unavailable 让前端走「直接删除」回退
-        let _ = &target;
-        Err("unavailable: Android 没有系统回收站".to_string())
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        trash::delete(&target).map_err(|err| format!("unavailable: {err}"))?;
-        Ok(())
-    }
+    trash::delete(&target).map_err(|err| format!("unavailable: {err}"))?;
+    Ok(())
 }
 
 // git 专用 HTTP 通道。
@@ -656,7 +646,6 @@ fn relocate_if_non_ascii() {
     }
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     startup_log("===== 启动 =====");
     #[cfg(windows)]

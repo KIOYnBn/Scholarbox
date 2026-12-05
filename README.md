@@ -31,7 +31,7 @@ MyVault/
 
 | 层 | 选型 | 说明 |
 | --- | --- | --- |
-| 外壳 | Tauri 2 | Windows / Linux / macOS + Android，体积小、内存低 |
+| 外壳 | Tauri 2 | Windows / Linux / macOS 桌面端，体积小、内存低 |
 | UI | React 19 + TypeScript 5.9 | 严格模式，无 `any` 逃逸 |
 | 样式 | Tailwind CSS 4 | `@theme` 定义语义色板，明暗两套 |
 | PDF | PDF.js 6 | 虚拟滚动 + 文本层，单页按需渲染 |
@@ -62,30 +62,12 @@ PDF），所以**不装 Rust 也能把整个界面跑起来**。桌面模式下 
 
 ```bash
 npm run tauri:build          # 产出 msi / dmg / AppImage
-npm run android:init         # 生成 src-tauri/gen/android（需要 Android SDK + NDK）
-npm run android:dev
+bash scripts/release.sh      # Windows 发版：NSIS 安装包 + updater 签名
 ```
 
-Android 打包前记得重新生成启动图标：`python scripts/make_icons.py`。
-
-### 安卓 APK
-
-```bash
-bash scripts/build-android.sh arm64   # 产物：ScholarBox-<版本>-arm64.apk（已签名）
-```
-
-本机路径含中文 + 空格，Android 工具链在这个环境里有三处硬伤，脚本已逐个绕开
-（详见 `scripts/android/README.md`）：
-
-1. rustc 调 NDK 的 `.cmd` 链接器会经一次 cmd 解析，空格路径下引号断裂
-   → NDK 的 bin 里换成了同名 `.exe` 包装器；
-2. clang 写出的中间响应文件是 ANSI(GBK)、lld 按 UTF-8 读 → 中文路径乱码
-   → 不用 rustc 链 `.so`，cargo 只产静态库，再用 lld 在 ASCII 目录手工链 `.so`；
-3. gradle 的 `GRADLE_USER_HOME` / `java.io.tmpdir` 默认在系统盘被沙箱拒写
-   → 指到仓库内 `.tmp/`（`gradle.properties` 里用 `\u` 转义中文路径）。
-
-gradle 工程用 AGP 8.5.2 + Gradle 8.9 + compileSdk 36（build-tools 36 在这台机器
-下载不到，34 可用），签名 key 在 `.android/scholarbox.keystore`（不入库）。
+> Windows 上如果在受管环境里构建失败（rustc 删除临时目录被拒、LNK1104），
+> 双击 `scripts/build-release.cmd`：它自带 MSVC/SDK 环境，在普通终端里跑完整个
+> 打包流程（约 15–25 分钟，签名私钥为空密码，提示时直接回车）。
 
 ### 应用内更新
 
@@ -231,7 +213,6 @@ scripts/               资源生成（示例 PDF、图标）、视觉回归截�
 | 桌面端 | `D:\papers\MyVault`（绝对路径） | 原样使用 |
 | 桌面端 | `papers/2026/vault`（相对路径） | 相对 `appConfigDir/vaults/` 解析 |
 | 浏览器 | `MyVault` / `研究/2026`（OPFS 相对目录） | 子目录可以有多层 |
-| Android | `content://…`（SAF URI） | 预留，当前原样保存 |
 
 新建仓库和仓库设置里都能直接填路径，桌面上仍有「选择文件夹」按钮：
 
@@ -1079,7 +1060,6 @@ npm run tauri dev      # 需要 Rust 工具链
 下一步：
 
 - [ ] 真实 GitHub 端到端验证（本机没有可用 token，push / pull 只验证到本地提交与历史）
-- [ ] Android 平板打包（需要 Android SDK + NDK）
 - [ ] 首次真实 `cargo build` / `tauri build` 验证 Rust 侧
 
 ## 已知限制
@@ -1090,8 +1070,8 @@ npm run tauri dev      # 需要 Rust 工具链
   本机工具链装在项目内（`.cargo/`、`.rustup/`，已 gitignore），crates 走 rsproxy 镜像。
 - **`F:\项目\AI AGENT` 下的便携版起不来**（`0x800700AA`）：那是这层目录自己的 ACL 问题，
   不是「中文路径」，安装包可以装到任意普通目录。详见专章。
-- **Android 未打包验证。** 需要 Android SDK + NDK，`tauri android init` 后才会
-  生成 `gen/android`。
+- **只做桌面端。** Android 的构建工程与脚本已移除；前端里 `content://`（SAF）
+  相关的守卫代码保留，作为「非桌面路径」的防御分支，不影响桌面行为。
 - 浏览器模式使用 OPFS，数据按 origin 隔离；清除站点数据会清空示例文献库。
 - 示例 PDF 是脚本生成的虚构论文（`scripts/make_demo_pdf.py`，reportlab 排的
   真实文本 PDF，所以文本层可选、可标注），仅用于演示。
@@ -1179,7 +1159,7 @@ S-1-4 受限 SID 的写/删授权），只有那个 SID 能写和删子项。`0x
 
 - 上面那条 DENY ACE 的目录 WebView2 仍然起不来；应用现在会换数据目录重试并把
   HRESULT 写清楚，但**没有绕过目录权限的魔法** —— 装到普通目录即可。
-- `.msi` 没有做（只出 NSIS）；ARM64 与 Android 未打包。
+- `.msi` 没有做（只出 NSIS）；ARM64 未打包（x64 已验证）。
 
 ## 把这个仓库提交到 GitHub
 
