@@ -40,6 +40,8 @@ export interface ShelfNode {
   children: ShelfNode[]
   /** 直接条目 + 所有后代条目数 */
   total: number
+  /** 被「显示层级」剪掉的直接子分类数；>0 时该行可以手动展开（不改变全局层级） */
+  hiddenChildren?: number
 }
 
 /** 书脊高度统一，宽度随重要性微调 —— 越重要越「厚」 */
@@ -308,11 +310,39 @@ export type ShelfExpandLevels = 1 | 2 | 3 | 'all'
  * 剪掉的只是树的深度，条目、总数、排序都不受影响。
  */
 export function limitShelfTreeDepth(nodes: ShelfNode[], levels: ShelfExpandLevels): ShelfNode[] {
+  return pruneShelfTree(nodes, levels)
+}
+
+/**
+ * 按「全局层级 + 单节点手动展开」剪枝。
+ *
+ * 全局层级（1/2/3/全部）决定默认看到几层；`expandedKeys` 里的节点额外放开
+ * 一层子级 —— 这就是「只展开某一个领域的子分类」：想看的那个分类手动点开，
+ * 其余分类保持默认深度，不用为了一个分支把整棵树都摊开。
+ *
+ * 被剪掉的子级数记在 `hiddenChildren` 上，行组件据此渲染「展开 N 个子分类」。
+ */
+export function pruneShelfTree(
+  nodes: ShelfNode[],
+  levels: ShelfExpandLevels,
+  expandedKeys: Iterable<string> = [],
+): ShelfNode[] {
+  // 全局层级「全部」时整棵树本来就在，逐节点展开没有意义，原样返回
   if (levels === 'all') return nodes
+  const expanded = new Set(expandedKeys)
+  const limit = levels
   const walk = (node: ShelfNode, depth: number): ShelfNode => {
     // depth 从 0 起；levels=1 时 depth0 的子级就被剪掉，levels=2 时保留一层子级
-    if (depth + 1 >= levels) return { ...node, children: [] }
-    return { ...node, children: node.children.map((child) => walk(child, depth + 1)) }
+    const keepChildren = depth + 1 < limit || expanded.has(node.key)
+    if (!keepChildren) {
+      return {
+        ...node,
+        children: [],
+        hiddenChildren: node.children.length > 0 ? node.children.length : undefined,
+      }
+    }
+    const children = node.children.map((child) => walk(child, depth + 1))
+    return { ...node, children, hiddenChildren: undefined }
   }
   return nodes.map((node) => walk(node, 0))
 }

@@ -39,7 +39,7 @@ import {
   sortItems,
   tagFacets,
 } from '@/lib/library/filter'
-import { DIMENSION_LABELS, NOTE_DIMENSIONS, buildShelfTree, flattenShelfTree, limitShelfTreeDepth, shelfTreeKeys, type ShelfNode } from '@/lib/shelf'
+import { DIMENSION_LABELS, NOTE_DIMENSIONS, buildShelfTree, flattenShelfTree, pruneShelfTree, shelfTreeKeys, type ShelfNode } from '@/lib/shelf'
 import { ShelfBranch } from '@/components/shelf/ShelfRow'
 import { LibraryTopBar } from '@/components/shelf/LibraryTopBar'
 import { ShelfBoard, ShelfToolbar } from '@/components/shelf/ShelfToolbar'
@@ -105,6 +105,8 @@ export function NotesLibrary({
   const setMainView = useUiStore((s) => s.setMainView)
 
   const [collapsed, setCollapsed] = useState<string[]>([])
+  // 手动展开的单条分支（不影响全局层级与其他领域）
+  const [expandedKeys, setExpandedKeys] = useState<string[]>([])
   const [hover, setHover] = useState<{ item: LibraryItem; rect: DOMRect } | null>(null)
   const [menu, setMenu] = useState<{ item: LibraryItem; at: { x: number; y: number } } | null>(null)
   const [metaFile, setMetaFile] = useState<string | null>(null)
@@ -128,7 +130,7 @@ export function NotesLibrary({
   // 领域支持 `/` 多级路径（机器学习/Transformer），树渲染；其他维度一层扁平
   const fullTree = useMemo(() => buildShelfTree(matched, dimension, sort), [matched, dimension, sort])
   // 「显示层级」：默认只看顶层书架，想看更深再调（剪掉的是树的深度，不是书目）
-  const shelfTree = useMemo(() => limitShelfTreeDepth(fullTree, shelfLevels), [fullTree, shelfLevels])
+  const shelfTree = useMemo(() => pruneShelfTree(fullTree, shelfLevels, expandedKeys), [fullTree, shelfLevels, expandedKeys])
   const tocEntries = useMemo(() => flattenShelfTree(shelfTree), [shelfTree])
   // 置顶的层排在最前面（与文献书架同一套交互）
   const shelves = useMemo(() => {
@@ -353,6 +355,9 @@ export function NotesLibrary({
           node={node}
           collapsedKeys={collapsed}
           onToggle={toggleShelf}
+          expandedKeys={expandedKeys}
+          onExpandChildren={(key) => setExpandedKeys((current) => (current.includes(key) ? current : [...current, key]))}
+          onCollapseChildren={(key) => setExpandedKeys((current) => current.filter((item) => item !== key))}
           selectedKey={null}
           zoom={zoom}
           pinnedKeys={pinnedShelves}
@@ -538,7 +543,10 @@ export function NotesLibrary({
               onZoomOut={() => setShelfZoom(zoom - 0.1)}
               onZoomReset={() => setShelfZoom(1)}
               levels={dimension === 'field' ? shelfLevels : undefined}
-              onLevelsChange={setShelfLevels}
+              onLevelsChange={(value) => {
+                setExpandedKeys([])
+                setShelfLevels(value)
+              }}
             />
             <ShelfBoard
               showEmpty={shelves.length === 0}
@@ -552,6 +560,9 @@ export function NotesLibrary({
                   node={node}
                   collapsedKeys={collapsed}
                   onToggle={toggleShelf}
+                  expandedKeys={expandedKeys}
+                  onExpandChildren={(key) => setExpandedKeys((current) => (current.includes(key) ? current : [...current, key]))}
+                  onCollapseChildren={(key) => setExpandedKeys((current) => current.filter((item) => item !== key))}
                   selectedKey={null}
                   zoom={zoom}
                   pinnedKeys={pinnedShelves}

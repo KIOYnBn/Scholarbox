@@ -1,4 +1,4 @@
-import { ChevronDown, Pin, PinOff } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronUp, Pin, PinOff } from 'lucide-react'
 import type { LibraryItem } from '@/lib/library/item'
 import type { ShelfGroup, ShelfNode, ShelfTone } from '@/lib/shelf'
 import { SpineCard } from './SpineCard'
@@ -174,6 +174,11 @@ interface ShelfBranchProps {
   /** 收起状态的 key 集合（全部层级共用一份） */
   collapsedKeys: string[]
   onToggle: (key: string) => void
+  /** 手动展开（只放开这一行的子分类，不改全局层级） */
+  expandedKeys?: string[]
+  onExpandChildren?: (key: string) => void
+  /** 收回手动展开 */
+  onCollapseChildren?: (key: string) => void
   selectedKey: string | null
   zoom?: number
   pinnedKeys: string[]
@@ -197,6 +202,9 @@ export function ShelfBranch({
   node,
   collapsedKeys,
   onToggle,
+  expandedKeys = [],
+  onExpandChildren,
+  onCollapseChildren,
   selectedKey,
   zoom = 1,
   pinnedKeys,
@@ -211,6 +219,8 @@ export function ShelfBranch({
 }: ShelfBranchProps) {
   const collapsed = collapsedKeys.includes(node.key)
   const hasChildren = node.children.length > 0
+  const hiddenChildren = node.hiddenChildren ?? 0
+  const manuallyExpanded = expandedKeys.includes(node.key) && hasChildren
 
   return (
     <div style={depth > 0 ? { marginLeft: 10 } : undefined}>
@@ -231,6 +241,31 @@ export function ShelfBranch({
         showBooks={node.items.length > 0}
         showFlag={showFlag}
       />
+      {/* 全局层级把这一行的子分类剪掉了：给一个就地展开的入口，
+          只放开当前分支，别的领域保持默认深度 */}
+      {!collapsed && hiddenChildren > 0 && onExpandChildren ? (
+        <button
+          type="button"
+          onClick={() => onExpandChildren(node.key)}
+          title={`展开「${node.label}」的 ${hiddenChildren} 个子分类`}
+          className="ml-5 mb-1 inline-flex items-center gap-1 rounded border border-dashed border-line px-1.5 py-0.5 text-[10.5px] text-ink-3 transition-colors hover:border-accent/60 hover:text-accent"
+        >
+          <ChevronRight className="size-3" />
+          展开 {hiddenChildren} 个子分类
+        </button>
+      ) : null}
+      {!collapsed && manuallyExpanded && onCollapseChildren ? (
+        <button
+          type="button"
+          onClick={() => onCollapseChildren(node.key)}
+          title="收起这一行的子分类（不影响其他领域）"
+          className="ml-5 mb-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-ink-3 transition-colors hover:text-ink"
+        >
+          <ChevronUp className="size-3" />
+          收起子分类
+        </button>
+      ) : null}
+
       {!collapsed && hasChildren ? (
         <div
           className={cn(
@@ -245,6 +280,9 @@ export function ShelfBranch({
               node={child}
               collapsedKeys={collapsedKeys}
               onToggle={onToggle}
+              expandedKeys={expandedKeys}
+              onExpandChildren={onExpandChildren}
+              onCollapseChildren={onCollapseChildren}
               selectedKey={selectedKey}
               zoom={zoom}
               pinnedKeys={pinnedKeys}

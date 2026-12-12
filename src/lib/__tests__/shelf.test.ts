@@ -6,6 +6,8 @@ import {
   UNCATEGORIZED,
   UNTAGGED,
   buildShelves,
+  buildShelfTree,
+  pruneShelfTree,
   shelfTone,
   spineAuthor,
   spineTitle,
@@ -208,5 +210,81 @@ describe('笔记书脊副行', () => {
 
   it('笔记没有分类时给「未分类」，不返回空串', () => {
     expect(spineSubtitle(itemFromPaper(paper({ title: 'n' }), 'note'))).toBe(UNCATEGORIZED)
+  })
+})
+
+/**
+ * 「只展开某一个领域」：全局层级控制默认深度，expandedKeys 让单条分支多放开一层。
+ * 以前只能整棵树一起展开（层级 1/2/3/全部），一个分支想看细节得把所有领域都摊开。
+ */
+describe('按节点手动展开子分类', () => {
+  const build = () =>
+    // 领域路径：机器学习/Transformer/注意力；机器学习/CNN；生物信息
+    buildShelfTree(
+      [
+        item({ title: 'A', field: '机器学习/Transformer/注意力' }),
+        item({ title: 'B', field: '机器学习/CNN' }),
+        item({ title: 'C', field: '生物信息' }),
+      ],
+      'field',
+    )
+
+  it('层级 1：默认只有顶层，子级被剪掉并记下数量', () => {
+    const tree = pruneShelfTree(build(), 1)
+    expect(tree.map((node) => node.label).sort()).toEqual(['机器学习', '生物信息'].sort())
+    const ml = tree.find((node) => node.label === '机器学习')!
+    expect(ml.children).toHaveLength(0)
+    expect(ml.hiddenChildren).toBe(2)
+    // 没有子级的分支不显示展开入口
+    expect(tree.find((node) => node.label === '生物信息')!.hiddenChildren).toBeUndefined()
+  })
+
+  it('只展开「机器学习」：兄弟分类保持折叠', () => {
+    const tree = pruneShelfTree(build(), 1, ['机器学习'])
+    const ml = tree.find((node) => node.label === '机器学习')!
+    const bio = tree.find((node) => node.label === '生物信息')!
+    expect(ml.children.map((child) => child.label).sort()).toEqual(['CNN', 'Transformer'].sort())
+    // 展开后不再提示「还有 N 个子分类」
+    expect(ml.hiddenChildren).toBeUndefined()
+    // 生物信息没有被波及
+    expect(bio.children).toHaveLength(0)
+  })
+
+  it('展开到第二层后，第三层仍需单独展开', () => {
+    const tree = pruneShelfTree(build(), 1, ['机器学习'])
+    const transformer = tree
+      .find((node) => node.label === '机器学习')!
+      .children.find((child) => child.label === 'Transformer')!
+    expect(transformer.children).toHaveLength(0)
+    expect(transformer.hiddenChildren).toBe(1)
+
+    const deeper = pruneShelfTree(build(), 1, ['机器学习', '机器学习/Transformer'])
+    const attention = deeper
+      .find((node) => node.label === '机器学习')!
+      .children.find((child) => child.label === 'Transformer')!
+      .children[0]!
+    expect(attention.label).toBe('注意力')
+  })
+
+  it('全局层级 2 时第一层子级本来就可见，手动展开不重复生效', () => {
+    const tree = pruneShelfTree(build(), 2)
+    const ml = tree.find((node) => node.label === '机器学习')!
+    expect(ml.children).toHaveLength(2)
+    expect(ml.hiddenChildren).toBeUndefined()
+  })
+
+  it('层级「全部」时整棵树完整，且没有隐藏标记', () => {
+    const full = build()
+    const tree = pruneShelfTree(full, 'all')
+    const count = (nodes: typeof tree): number =>
+      nodes.reduce((sum, node) => sum + 1 + count(node.children), 0)
+    expect(count(tree)).toBe(count(full))
+    expect(tree.every((node) => node.hiddenChildren === undefined)).toBe(true)
+  })
+
+  it('展开的 key 不存在时不影响结果', () => {
+    const base = pruneShelfTree(build(), 1)
+    const withGhost = pruneShelfTree(build(), 1, ['不存在/子分类'])
+    expect(withGhost.map((node) => node.children.length)).toEqual(base.map((node) => node.children.length))
   })
 })

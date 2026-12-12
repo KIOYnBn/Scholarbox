@@ -12,7 +12,7 @@ import {
 import { useLibraryStore, selectFilteredPapers } from '@/stores/library'
 import { useUiStore } from '@/stores/ui'
 import { useSettingsStore } from '@/stores/settings'
-import { buildShelfTree, flattenShelfTree, limitShelfTreeDepth, PAPER_DIMENSIONS, shelfTreeKeys, type ShelfDimension, type ShelfNode } from '@/lib/shelf'
+import { buildShelfTree, flattenShelfTree, PAPER_DIMENSIONS, pruneShelfTree, shelfTreeKeys, type ShelfDimension, type ShelfNode } from '@/lib/shelf'
 import { itemFromNote, itemFromPaper, type ItemStatus, type LibraryItem } from '@/lib/library/item'
 import { recentlyViewed } from '@/lib/library/filter'
 import { useStandaloneNotesStore } from '@/stores/standalone'
@@ -62,6 +62,8 @@ export function LibraryHome() {
   const setHomeSection = useSettingsStore((s) => s.setHomeSection)
 
   const [collapsed, setCollapsed] = useState<string[]>([])
+  // 被「显示层级」剪掉的分支：单独展开某一条（不改全局层级）
+  const [expandedKeys, setExpandedKeys] = useState<string[]>([])
   const [hover, setHover] = useState<{ item: LibraryItem; rect: DOMRect } | null>(null)
   const [menu, setMenu] = useState<{ item: LibraryItem; at: { x: number; y: number } } | null>(null)
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null)
@@ -74,7 +76,7 @@ export function LibraryHome() {
   // 领域支持 `/` 多级路径，树渲染；其他维度一层扁平
   const fullTree = useMemo(() => buildShelfTree(items, dimension, sortBy), [items, dimension, sortBy])
   // 「显示层级」：默认只看顶层书架，想看更深再调（剪掉的是树的深度，不是书目）
-  const shelfTree = useMemo(() => limitShelfTreeDepth(fullTree, shelfLevels), [fullTree, shelfLevels])
+  const shelfTree = useMemo(() => pruneShelfTree(fullTree, shelfLevels, expandedKeys), [fullTree, shelfLevels, expandedKeys])
   const tocEntries = useMemo(() => flattenShelfTree(shelfTree), [shelfTree])
   // 用户置顶的层排在最前面（稳定排序：未置顶的保持原来的分架顺序）
   const shelves = useMemo(() => {
@@ -214,7 +216,10 @@ export function LibraryHome() {
           <ShelfToolbar
             dimensions={PAPER_DIMENSIONS}
             dimension={dimension}
-            onDimension={(value: ShelfDimension) => setDimension(value)}
+            onDimension={(value: ShelfDimension) => {
+              setExpandedKeys([])
+              setDimension(value)
+            }}
             summary={`${shelfTree.length} 层 · ${filtered.length} 篇`}
             hasFilter={hasFilter}
             onResetFilter={resetFilter}
@@ -222,7 +227,11 @@ export function LibraryHome() {
             allCollapsed={allCollapsed}
             onToggleAll={() => setCollapsed(allCollapsed ? [] : allShelfKeys)}
             levels={dimension === 'field' ? shelfLevels : undefined}
-            onLevelsChange={setShelfLevels}
+            onLevelsChange={(value) => {
+              // 全局层级一变，手动展开就失去参照：清掉，避免「层级 1 却挂着旧的展开」
+              setExpandedKeys([])
+              setShelfLevels(value)
+            }}
             zoom={shelfZoom}
             onZoomIn={() => setShelfZoom(shelfZoom + 0.1)}
             onZoomOut={() => setShelfZoom(shelfZoom - 0.1)}
@@ -308,6 +317,9 @@ export function LibraryHome() {
                 node={node}
                 collapsedKeys={collapsed}
                 onToggle={toggleShelf}
+                expandedKeys={expandedKeys}
+                onExpandChildren={(key) => setExpandedKeys((current) => (current.includes(key) ? current : [...current, key]))}
+                onCollapseChildren={(key) => setExpandedKeys((current) => current.filter((item) => item !== key))}
                 selectedKey={`paper:${selectedDir ?? ''}`}
                 zoom={shelfZoom}
                 pinnedKeys={pinnedShelves}
