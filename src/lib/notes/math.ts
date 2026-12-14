@@ -86,6 +86,27 @@ export function scanMath(text: string): MathSpan[] {
   return spans.sort((a, b) => a.from - b.from)
 }
 
+/** 选区是否落在公式区间内（用来决定「露源码」还是渲染）。
+ *
+ * 以前是按「整行」判断的：只要光标在这一行，整行的公式都显示源码。
+ * Markdown 的段落通常就是一行，所以段落里的公式永远渲染不出来 ——
+ * 现在只有光标真的在 `$…$` 里面（或选区与它相交）才露源码。
+ */
+export function selectionInsideSpan(
+  span: { from: number; to: number },
+  ranges: ReadonlyArray<{ from: number; to: number; head: number; empty: boolean }>,
+): boolean {
+  for (const range of ranges) {
+    if (!range.empty) {
+      if (range.from < span.to && range.to > span.from) return true
+      continue
+    }
+    // 光标严格落在两个 `$` 之间才露源码；贴着边缘（刚打完公式）直接渲染
+    if (range.head > span.from && range.head < span.to) return true
+  }
+  return false
+}
+
 /** 行内的 `$...$`：`$` 后不能紧跟空格，闭合的 `$` 前也不能是空格 */
 function scanInlineMath(line: string, lineFrom: number, out: MathSpan[]) {
   // 先挖掉行内代码，避免 `` `$x$` `` 被当成公式

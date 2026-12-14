@@ -10,6 +10,7 @@ import {
   Settings2,
 } from 'lucide-react'
 import { useLibraryStore, selectFilteredPapers } from '@/stores/library'
+import { isTypingTarget } from '@/lib/dom/typing-target'
 import { useUiStore } from '@/stores/ui'
 import { useSettingsStore } from '@/stores/settings'
 import { buildShelfTree, flattenShelfTree, PAPER_DIMENSIONS, pruneShelfTree, shelfTreeKeys, type ShelfDimension, type ShelfNode } from '@/lib/shelf'
@@ -97,7 +98,9 @@ export function LibraryHome() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      const typing = target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)
+      // 笔记编辑器是 contenteditable（CodeMirror），必须算输入区，
+      // 否则笔记里打不出「/」
+      const typing = isTypingTarget(target)
       if (event.key === '/' && !typing) {
         event.preventDefault()
         searchRef.current?.focus()

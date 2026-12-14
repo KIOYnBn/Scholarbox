@@ -1,6 +1,6 @@
 [package]
 name = "scholarbox"
-version = "0.1.4"
+version = "0.1.5"
 description = "本地优先的跨平台文献阅读器"
 authors = ["ScholarBox"]
 edition = "2021"

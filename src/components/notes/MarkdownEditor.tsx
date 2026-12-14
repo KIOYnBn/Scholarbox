@@ -43,7 +43,7 @@ import { resolveAssetUrl, resolveNoteImagePath } from '@/lib/asset-url'
 import { renderMarkdown } from '@/lib/markdown'
 import { renderReadingHtml } from '@/lib/notes/reading'
 import { applyCallouts } from '@/lib/notes/callout'
-import { renderMathHtml, scanMath } from '@/lib/notes/math'
+import { renderMathHtml, scanMath, selectionInsideSpan } from '@/lib/notes/math'
 import { parseCalloutMarker } from '@/lib/notes/callout'
 import { applyEmbeds, resolveEmbedContent } from '@/lib/notes/embed'
 import { blockIdOnLine, extractBlockIds } from '@/lib/notes/blocks'
@@ -135,24 +135,18 @@ function previewDecorations(
   const visible = view.visibleRanges
 
   const inView = (from: number, to: number) => visible.some((range) => to >= range.from && from <= range.to)
-  const touchesActive = (from: number, to: number) => {
-    if (mode !== 'live') return false
-    for (let n = doc.lineAt(from).number - 1; n <= doc.lineAt(to).number - 1; n += 1) {
-      if (active.has(n)) return true
-    }
-    return false
-  }
 
   /* 先算「整块替换」的 widget：公式、代码围栏、单行 HTML、图片、列表/任务标记。
      块级 widget 的区间可能跨多行，先占住位置，后面的 marks / hidden 都要避开。 */
   const widgets: { from: number; to: number; widget: WidgetType }[] = []
 
-  // 行内公式：$...$ —— KaTeX 渲染，光标移进去就露源码（和 Obsidian 一致）。
-  // 块级 $$…$$ 可能跨行，跨行 replace 不允许放在 plugin 里，归 StateField 管。
+  // 公式：单行的 `$…$` 与 `$$…$$` 都走行内 widget —— 光标落在公式区间内才露源码。
+  // 跨行的 `$$…$$` 不能从 ViewPlugin 出（跨行 replace 会失效），交给 StateField。
   for (const span of scanMath(text)) {
-    if (span.display) continue
-    if (!inView(span.from, span.to) || touchesActive(span.from, span.to)) continue
-    widgets.push({ from: span.from, to: span.to, widget: new MathWidget(span.tex, false) })
+    const multiLine = doc.lineAt(span.from).number !== doc.lineAt(span.to).number
+    if (multiLine) continue
+    if (!inView(span.from, span.to) || selectionInsideSpan(span, view.state.selection.ranges)) continue
+    widgets.push({ from: span.from, to: span.to, widget: new MathWidget(span.tex, span.display) })
   }
 
   lines.forEach((line, index) => {
@@ -627,9 +621,15 @@ function computeBlockDecorations(state: EditorState, mode: EditorMode): Decorati
     return false
   }
 
-  // 块级公式：光标进块内露源码
+  // 块级公式：只处理「跨行 + 整行覆盖」的 $$…$$（单行的已由行内层渲染）。
+  // 块级 replace 必须落在行边界上，否则整片装饰会被 CodeMirror 丢弃。
   for (const span of scanMath(text)) {
-    if (!span.display || touchesActive(span.from, span.to) || overlapsFold(span.from, span.to)) continue
+    if (!span.display) continue
+    const startLine = doc.lineAt(span.from)
+    const endLine = doc.lineAt(span.to)
+    if (startLine.number === endLine.number) continue
+    if (span.from !== startLine.from || span.to !== endLine.to) continue
+    if (selectionInsideSpan(span, state.selection.ranges) || overlapsFold(span.from, span.to)) continue
     widgets.push({ from: span.from, to: span.to, widget: new MathWidget(span.tex, true) })
   }
 
@@ -674,7 +674,7 @@ function computeBlockDecorations(state: EditorState, mode: EditorMode): Decorati
   return Decoration.set(ranges, true)
 }
 
-const blockDecorationsField = StateField.define<{
+export const blockDecorationsField = StateField.define<{
   mode: EditorMode
   assetBase: string
   deco: DecorationSet
@@ -699,7 +699,7 @@ const blockDecorationsField = StateField.define<{
   provide: (field) => EditorView.decorations.from(field, (value) => value.deco),
 })
 
-function buildPlugin(
+export function buildPlugin(
   mode: EditorMode,
   assetBase = '',
   openWiki?: (path: string, embed: boolean) => void,

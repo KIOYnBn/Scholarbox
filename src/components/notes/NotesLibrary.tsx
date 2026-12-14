@@ -51,6 +51,7 @@ import { FilterPopover } from '@/components/library/FilterPopover'
 import { NoteMetaDialog } from './NoteMetaDialog'
 import { MetaDialog } from '@/components/shelf/PaperDialogs'
 import { cn } from '@/lib/utils'
+import { isTypingTarget } from '@/lib/dom/typing-target'
 
 const DIMENSIONS = NOTE_DIMENSIONS
 
@@ -163,7 +164,9 @@ export function NotesLibrary({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      const typing = target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)
+      // 笔记编辑器是 contenteditable（CodeMirror），必须算输入区，
+      // 否则笔记里打不出「/」
+      const typing = isTypingTarget(target)
       if (event.key === '/' && !typing) {
         event.preventDefault()
         searchRef.current?.focus()

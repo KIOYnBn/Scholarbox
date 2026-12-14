@@ -670,6 +670,11 @@
   overflow-y: hidden;
   vertical-align: middle;
 }
+/* 段落内的 $$…$$ 也是行内渲染：KaTeX 的 display 容器默认是块级，会把段落切断 */
+.cm-md-math-inline .katex-display {
+  display: inline-block;
+  margin: 0;
+}
 
 /* 实时预览里的代码围栏 / 单行 HTML：复用 md-body 的 pre/code/元素样式 */
 .cm-md-block {

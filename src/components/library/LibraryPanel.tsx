@@ -12,6 +12,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
 import { Button } from '@/components/ui/Button'
 import { cn } from '@/lib/utils'
+import { isTypingTarget } from '@/lib/dom/typing-target'
 import type { PaperStatus } from '@/lib/vault/schema'
 
 const STATUS_TABS: { value: 'all' | PaperStatus; label: string }[] = [
@@ -69,7 +70,9 @@ export function LibraryPanel({ hideHeader = false }: { hideHeader?: boolean } = 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      const typing = target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)
+      // 笔记编辑器是 contenteditable（CodeMirror），必须算输入区，
+      // 否则笔记里打不出「/」
+      const typing = isTypingTarget(target)
       if (event.key === '/' && !typing) {
         event.preventDefault()
         searchRef.current?.focus()
